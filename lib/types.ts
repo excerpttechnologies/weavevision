@@ -45,6 +45,7 @@ export type TokenUsage = {
   imageInputTokens?: number;
   outputTokens?: number;
   imageOutputTokens?: number;
+  textOutputTokens?: number;
   totalTokens?: number;
 };
 
@@ -52,6 +53,7 @@ export type CostBreakdown = {
   textInputUsd: number;
   imageInputUsd: number;
   imageOutputUsd: number;
+  textOutputUsd?: number;
   totalUsd: number;
   isEstimate: boolean;
 };

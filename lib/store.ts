@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { deleteDoc, getDoc, listDocs, putDoc, type StudioDoc } from "./db";
+import { USD_TO_INR as DEFAULT_USD_TO_INR } from "./pricing-config";
 import { findDefaultTemplateId, seedTemplateRecords } from "./templates";
 import type {
   AppSettings,
@@ -139,7 +140,7 @@ export async function getSettings(userId: string): Promise<AppSettings> {
       ...found,
       dailyLimitUsd: Number(found.dailyLimitUsd ?? 5),
       monthlyLimitUsd: Number(found.monthlyLimitUsd ?? 50),
-      usdToInr: Number(found.usdToInr ?? 88),
+      usdToInr: Number(found.usdToInr ?? DEFAULT_USD_TO_INR),
       defaultTemplateId: found.defaultTemplateId || fallback,
       requireManualReview: found.requireManualReview !== false,
     };
@@ -151,7 +152,7 @@ export async function getSettings(userId: string): Promise<AppSettings> {
     userId,
     dailyLimitUsd: Number(process.env.DEFAULT_DAILY_LIMIT_USD ?? 5),
     monthlyLimitUsd: Number(process.env.DEFAULT_MONTHLY_LIMIT_USD ?? 50),
-    usdToInr: Number(process.env.USD_TO_INR ?? 88),
+    usdToInr: Number(process.env.USD_TO_INR ?? DEFAULT_USD_TO_INR),
     defaultTemplateId: findDefaultTemplateId(templates),
     requireManualReview: true,
     updatedAt: new Date().toISOString(),

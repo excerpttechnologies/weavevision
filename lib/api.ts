@@ -29,7 +29,9 @@ export function firstIssue(error: { issues?: { message?: string }[] } | undefine
 
 export function logServerError(context: string, error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
-  const key = process.env.OPENAI_API_KEY;
-  const safe = key ? message.split(key).join("[redacted]") : message;
+  let safe = message;
+  for (const key of [process.env.OPENAI_API_KEY, process.env.GEMINI_API_KEY]) {
+    if (key?.trim()) safe = safe.split(key).join("[redacted]");
+  }
   console.error(`[woven] ${context}: ${safe}`);
 }

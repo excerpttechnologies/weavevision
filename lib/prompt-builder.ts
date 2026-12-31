@@ -123,7 +123,7 @@ export function buildPrompt(input: BuildPromptInput): string {
       ? [
           `REFERENCE IMAGES: The first ${productImageCount} input image${productImageCount > 1 ? "s" : ""} show the actual product and are the only authoritative source for its design.`,
           styleReferenceSupplied
-            ? `The next input image is a STYLE REFERENCE ONLY. Copy only its mannequin appearance, background, camera angle, lighting and composition. Never copy the garment, its colour or its pattern from the style reference. If the style reference shows a blue saree, ignore that saree completely.`
+            ? `The next input image is a STYLE REFERENCE ONLY. Copy only its mannequin appearance, background, camera angle, lighting and composition. Never copy the garment, its colour or its pattern from the style reference. The saree colour, design, border, pallu and motifs must come only from the uploaded product image. If the style reference shows a blue saree, ignore that saree completely.`
             : "",
           subjectReferenceSupplied
             ? `The final input image is a MODEL REFERENCE ONLY and shows ${subject?.name ?? "the selected model"}. Copy only the model's face, hair, skin tone and body build from it, so the person stays consistent. Ignore the clothing, background, pose and lighting in the model reference. Always dress the model in the product garment from the product images. Never copy the garment from the model reference.`

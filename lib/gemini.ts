@@ -10,15 +10,11 @@ export class GeminiConfigError extends Error {}
 // ── Model helpers ─────────────────────────────────────────────────────────────
 
 export function geminiImageModel(): string {
-  return (
-    process.env.GEMINI_IMAGE_MODEL?.trim() ||
-    "gemini-2.0-flash-preview-image-generation"
-  );
+  return process.env.GEMINI_IMAGE_MODEL?.trim() || "gemini-nano-banana-2.1";
 }
 
 export function geminiVisionModel(): string {
-  // gemini-2.0-flash supports multimodal input (text + images) and is fast.
-  return process.env.GEMINI_VISION_MODEL?.trim() || "gemini-2.0-flash";
+  return process.env.GEMINI_VISION_MODEL?.trim() || "gemini-3.7-flash";
 }
 
 export function hasGeminiKey(): boolean {
@@ -123,11 +119,7 @@ export function describeGeminiError(error: unknown): GenerationError {
 export async function checkGeminiImageConnection(): Promise<void> {
   const client = getGeminiClient();
   const model = geminiImageModel();
-  await client.models.generateContent({
-    model,
-    contents: "ping",
-    config: { responseModalities: ["TEXT"] },
-  });
+  await client.models.get({ model });
 }
 
 // ── Product analysis (vision) ─────────────────────────────────────────────────
@@ -233,6 +225,20 @@ export async function analyzeProductWithGemini(
 
 // ── Image generation ──────────────────────────────────────────────────────────
 
+function sizeToAspectRatio(size?: string): string {
+  if (size === "1536x1024") return "3:2";
+  if (size === "1024x1024") return "1:1";
+  return "2:3";
+}
+
+function tokenCountForModality(
+  details: { modality?: string; tokenCount?: number }[] | undefined,
+  modality: string,
+): number | undefined {
+  const match = details?.find((detail) => detail.modality === modality);
+  return match?.tokenCount;
+}
+
 export type GeminiGenerationInput = {
   prompt: string;
   /** Product reference images sent as inline data to guide generation. */
@@ -250,6 +256,7 @@ export type GeminiGenerationOutput = {
   quality: string;
   durationMs: number;
   provider: "gemini";
+  usage?: TokenUsage;
 };
 
 export async function generateGeminiImages(
@@ -263,6 +270,7 @@ export async function generateGeminiImages(
     const count = Math.min(4, Math.max(1, input.count ?? 1));
     const allImages: Buffer[] = [];
     let mimeType = "image/png";
+    let usage: TokenUsage | undefined;
 
     // Build the contents array: text prompt + reference image bytes (if any)
     // The Gemini image model supports interleaved text+image inputs for
@@ -294,8 +302,31 @@ export async function generateGeminiImages(
         contents: [{ role: "user", parts: buildContents() }],
         config: {
           responseModalities: ["IMAGE", "TEXT"],
+          imageConfig: {
+            aspectRatio: sizeToAspectRatio(input.size),
+            imageSize: "1K",
+          },
         },
       });
+      const responseUsage = response.usageMetadata;
+      if (responseUsage) {
+        const promptTextTokens = tokenCountForModality(responseUsage.promptTokensDetails, "TEXT");
+        const promptImageTokens = tokenCountForModality(responseUsage.promptTokensDetails, "IMAGE");
+        const candidateTextTokens = tokenCountForModality(responseUsage.candidatesTokensDetails, "TEXT");
+        const candidateImageTokens = tokenCountForModality(responseUsage.candidatesTokensDetails, "IMAGE");
+        const candidateCount = responseUsage.candidatesTokenCount ?? 0;
+        usage = {
+          inputTokens: responseUsage.promptTokenCount,
+          textInputTokens: promptTextTokens,
+          imageInputTokens: promptImageTokens,
+          outputTokens: responseUsage.candidatesTokenCount,
+          textOutputTokens:
+            candidateTextTokens ??
+            Math.max(0, candidateCount - (candidateImageTokens ?? candidateCount)),
+          imageOutputTokens: candidateImageTokens ?? responseUsage.candidatesTokenCount,
+          totalTokens: responseUsage.totalTokenCount,
+        };
+      }
 
       const candidates = response.candidates ?? [];
       let found = false;
@@ -329,6 +360,7 @@ export async function generateGeminiImages(
       quality: input.quality ?? "medium",
       durationMs: Date.now() - startedAt,
       provider: "gemini",
+      usage,
     };
   } catch (error) {
     throw describeGeminiError(error);

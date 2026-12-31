@@ -14,7 +14,6 @@ import {
   describeOpenAIError,
   generateProductImages,
   imageModel,
-  redactError,
 } from "./openai";
 import {
   describeGeminiError,
@@ -71,7 +70,11 @@ function fail(
 
 function logError(context: string, error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
-  console.error(`[woven] ${context}: ${redactError(message)}`);
+  let safe = message;
+  for (const key of [process.env.OPENAI_API_KEY, process.env.GEMINI_API_KEY]) {
+    if (key?.trim()) safe = safe.split(key).join("[redacted]");
+  }
+  console.error(`[woven] ${context}: ${safe}`);
 }
 
 /**
@@ -297,11 +300,31 @@ export async function executeGeneration(
         prompt,
         // Pass the actual product image bytes so Gemini uses them as reference.
         // productSources already contains the downloaded product + fabric images.
-        images: productSources.map((source, index) => ({
-          buffer: source.buffer,
-          contentType: source.contentType,
-          filename: `product-reference-${index + 1}.${source.extension}`,
-        })),
+        images: [
+          ...productSources.map((source, index) => ({
+            buffer: source.buffer,
+            contentType: source.contentType,
+            filename: `product-reference-${index + 1}.${source.extension}`,
+          })),
+          ...(styleSource
+            ? [
+                {
+                  buffer: styleSource.buffer,
+                  contentType: styleSource.contentType,
+                  filename: `style-reference.${styleSource.extension}`,
+                },
+              ]
+            : []),
+          ...(subjectSource
+            ? [
+                {
+                  buffer: subjectSource.buffer,
+                  contentType: subjectSource.contentType,
+                  filename: `model-reference.${subjectSource.extension}`,
+                },
+              ]
+            : []),
+        ],
         size: aspect.size,
         quality: quality.id,
         count: body.count,
@@ -311,15 +334,36 @@ export async function executeGeneration(
       const stored = await Promise.all(
         geminiResult.images.map((buffer) => saveImage(buffer, extension, contentType, "generated")),
       );
+      const geminiActual = tokensToUsd(
+        geminiResult.usage ?? {},
+        model,
+        geminiResult.images.length,
+      );
+      const geminiHasUsage = Boolean(
+        (geminiResult.usage?.inputTokens ?? 0) > 0 ||
+          (geminiResult.usage?.outputTokens ?? 0) > 0 ||
+          (geminiResult.usage?.imageOutputTokens ?? 0) > 0,
+      );
+      const geminiCostUsd = geminiHasUsage
+        ? geminiActual.totalUsd
+        : estimate.breakdown.totalUsd;
       const completed: GenerationRecord = {
         ...record,
         status: "completed",
         generatedImageUrls: stored.map((item) => item.url),
-        usage: {},
-        costUsd: 0,
-        costInr: 0,
+        usage: geminiResult.usage ?? {},
+        costUsd: geminiCostUsd,
+        costInr: geminiCostUsd * settings.usdToInr,
         durationMs: geminiResult.durationMs,
-        warning: warnings.join(" ") || undefined,
+        warning:
+          [
+            ...warnings,
+            geminiHasUsage
+              ? ""
+              : "Gemini did not return token usage, so the stored cost is an estimate.",
+          ]
+            .filter(Boolean)
+            .join(" ") || undefined,
       };
       await saveGeneration(completed);
       return { ok: true, generation: completed };

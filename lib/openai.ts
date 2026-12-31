@@ -270,6 +270,7 @@ export async function generateProductImages(input: GenerationInput): Promise<Gen
       imageInputTokens: rawUsage?.input_tokens_details?.image_tokens,
       outputTokens: rawUsage?.output_tokens,
       imageOutputTokens: rawUsage?.output_tokens_details?.image_tokens,
+      textOutputTokens: rawUsage?.output_tokens_details?.text_tokens,
       totalTokens: rawUsage?.total_tokens,
     };
 

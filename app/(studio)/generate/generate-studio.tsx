@@ -276,7 +276,16 @@ export function GenerateStudio({
   const aspectOption = ASPECT_OPTIONS.find((item) => item.id === aspect) ?? ASPECT_OPTIONS[0];
   const qualityOption = QUALITY_OPTIONS.find((item) => item.id === quality) ?? QUALITY_OPTIONS[1];
   const generating = stage === "preparing" || stage === "generating" || stage === "saving";
-  const canGenerate = generationMode === "text" || productImages.length > 0;
+  const generateDisabledReason = generating
+    ? "Generation is already running."
+    : connectionState !== "connected"
+      ? connectionMessage
+      : generationMode === "reference" && productImages.length === 0
+        ? "Upload at least one product image before generating."
+        : !template
+          ? "Choose a prompt template before generating."
+          : "";
+  const canSubmitGeneration = Boolean(template) && generateDisabledReason === "";
 
   const promptSettings: GenerationSettings = useMemo(
     () => ({
@@ -402,7 +411,6 @@ export function GenerateStudio({
         if (data.providers?.gemini?.model) setServerGeminiModel(data.providers.gemini.model);
       })
       .catch(() => { /* non-fatal */ });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -1143,12 +1151,17 @@ export function GenerateStudio({
             <Button
               size="sm"
               onClick={generate}
-              disabled={generating || !canGenerate}
+              disabled={generating || !canSubmitGeneration}
               className="h-8 shrink-0 gap-1.5 px-3 text-[11px]"
             >
               {generating ? <Spinner className="h-3 w-3" /> : <Sparkles className="h-3 w-3" />}
               {generating ? "Working" : "Generate"}
             </Button>
+            {generateDisabledReason ? (
+              <p className="mt-1 text-right text-[9px] leading-relaxed text-[var(--muted-2)]">
+                {generateDisabledReason}
+              </p>
+            ) : null}
           </div>
 
           <Section title="Product" hint="Category and template">
@@ -1535,7 +1548,7 @@ export function GenerateStudio({
 
             <Button
               onClick={generate}
-              disabled={generating || !canGenerate}
+              disabled={generating || !canSubmitGeneration}
               className="w-full gap-2"
               size="lg"
             >
@@ -1546,6 +1559,11 @@ export function GenerateStudio({
                   ? "Generate from text"
                   : "Generate image"}
             </Button>
+            {generateDisabledReason ? (
+              <p className="mt-2 text-[10px] leading-relaxed text-[var(--muted-2)]">
+                {generateDisabledReason}
+              </p>
+            ) : null}
             <div className="mt-2 flex items-center justify-between gap-2">
               <button
                 type="button"
