@@ -1,7 +1,9 @@
 import { redirect } from "next/navigation";
 import { getUserId } from "@/lib/auth";
+import { geminiImageModel } from "@/lib/gemini";
 import { imageModel } from "@/lib/openai";
 import { getSettings, listCustomModels, listTemplates } from "@/lib/store";
+import type { AiProvider } from "@/lib/types";
 import { GenerateStudio } from "./generate-studio";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +34,9 @@ export default async function GeneratePage({ searchParams }: { searchParams: Sea
     templates.find((template) => template.id === settings.defaultTemplateId)?.id ??
     templates[0].id;
 
+  const defaultProvider: AiProvider =
+    (process.env.DEFAULT_AI_PROVIDER?.trim().toLowerCase() as AiProvider | undefined) ?? "openai";
+
   return (
     <GenerateStudio
       templates={templates}
@@ -41,6 +46,8 @@ export default async function GeneratePage({ searchParams }: { searchParams: Sea
       initialSubjectId={read("subject") ?? ""}
       reuseId={read("reuse") ?? ""}
       model={imageModel()}
+      geminiModel={geminiImageModel()}
+      defaultProvider={defaultProvider}
     />
   );
 }

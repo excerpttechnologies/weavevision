@@ -18,6 +18,7 @@ export const attributesSchema = z
 
 export const generateSchema = z.object({
   requestId: z.string().min(8).max(120),
+  provider: z.enum(["openai", "gemini"]).optional(),
   generationMode: z.enum(["reference", "text"]).optional().default("reference"),
   productImages: z.array(z.string().min(1).max(2048)).max(4).optional().default([]),
   fabricImages: z.array(z.string().min(1).max(2048)).max(2).optional().default([]),
@@ -103,6 +104,7 @@ export const bulkItemSchema = z.object({
 
 export const bulkCreateSchema = z.object({
   requestId: z.string().min(8).max(120),
+  provider: z.enum(["openai", "gemini"]).optional(),
   name: z.string().min(2).max(100),
   templateId: z.string().min(1).max(160),
   category: z.string().min(1).max(40),

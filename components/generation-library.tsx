@@ -481,6 +481,7 @@ export function GenerationLibrary({
 
               <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5 text-[10px]">
                 {[
+                  ["Provider", selected.provider ? (selected.provider === "gemini" ? "Google Gemini" : "OpenAI") : "OpenAI"],
                   ["Model", selected.settings.subjectName],
                   ["Background", selected.settings.backgroundName],
                   ["Pose", selected.settings.poseName],

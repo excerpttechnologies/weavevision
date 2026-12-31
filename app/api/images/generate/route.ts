@@ -6,6 +6,7 @@ import {
   requireApiUser,
 } from "@/lib/api";
 import { executeGeneration } from "@/lib/generation-core";
+import { geminiImageModel, hasGeminiKey } from "@/lib/gemini";
 import { SUBJECTS } from "@/lib/options";
 import { hasOpenAIKey, imageModel } from "@/lib/openai";
 import {
@@ -15,6 +16,7 @@ import {
   withGenerationLock,
 } from "@/lib/rate-limit";
 import { generateSchema } from "@/lib/schemas";
+import type { AiProvider } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -36,11 +38,32 @@ export async function POST(request: Request) {
   if (!parsed.success) return errorResponse(firstIssue(parsed.error), 400);
   const body = parsed.data;
 
-  if (!hasOpenAIKey()) {
+  // Resolve the provider for this request (body → env default → "openai").
+  const resolvedProvider: AiProvider =
+    (body.provider as AiProvider | undefined) ??
+    ((process.env.DEFAULT_AI_PROVIDER?.trim().toLowerCase() as AiProvider | undefined) ?? "openai");
+
+  if (resolvedProvider === "openai") {
+    if (!hasOpenAIKey()) {
+      return errorResponse(
+        "OPENAI_API_KEY is not set on the server. Add it to .env and restart to generate images with OpenAI.",
+        503,
+        { code: "missing_api_key", provider: "openai" },
+      );
+    }
+  } else if (resolvedProvider === "gemini") {
+    if (!hasGeminiKey()) {
+      return errorResponse(
+        "GEMINI_API_KEY is not set on the server. Add it to .env and restart to generate images with Gemini.",
+        503,
+        { code: "missing_api_key", provider: "gemini" },
+      );
+    }
+  } else {
     return errorResponse(
-      "OPENAI_API_KEY is not set on the server. Add it to .env and restart to generate live images.",
-      503,
-      { code: "missing_api_key" },
+      `Invalid AI provider "${resolvedProvider}". Must be "openai" or "gemini".`,
+      400,
+      { code: "invalid_provider" },
     );
   }
 
@@ -77,5 +100,11 @@ export async function GET() {
   return NextResponse.json({
     models: SUBJECTS,
     imageModel: imageModel(),
+    geminiImageModel: geminiImageModel(),
+    defaultProvider: process.env.DEFAULT_AI_PROVIDER?.trim().toLowerCase() ?? "openai",
+    providers: {
+      openai: { configured: hasOpenAIKey(), model: imageModel() },
+      gemini: { configured: hasGeminiKey(), model: geminiImageModel() },
+    },
   });
 }

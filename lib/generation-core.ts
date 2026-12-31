@@ -16,6 +16,12 @@ import {
   imageModel,
   redactError,
 } from "./openai";
+import {
+  describeGeminiError,
+  generateGeminiImages,
+  geminiImageModel,
+  hasGeminiKey,
+} from "./gemini";
 import type { generateSchema } from "./schemas";
 import {
   findGenerationByRequestId,
@@ -32,6 +38,7 @@ import {
 } from "./storage";
 import { summarizeUsage } from "./usage";
 import type {
+  AiProvider,
   GenerationRecord,
   GenerationSettings,
   ModelProfile,
@@ -123,7 +130,16 @@ export async function executeGeneration(
 
   const aspect = ASPECT_OPTIONS.find((item) => item.id === body.aspectRatio) ?? ASPECT_OPTIONS[0];
   const quality = QUALITY_OPTIONS.find((item) => item.id === body.quality) ?? QUALITY_OPTIONS[1];
-  const model = imageModel();
+
+  // Resolve provider: request field → env default → "openai"
+  const resolvedProvider: AiProvider =
+    (body.provider as AiProvider | undefined) ??
+    ((process.env.DEFAULT_AI_PROVIDER?.trim().toLowerCase() as AiProvider | undefined) ?? "openai");
+  if (resolvedProvider !== "openai" && resolvedProvider !== "gemini") {
+    return fail(400, `Invalid AI provider "${resolvedProvider}". Must be "openai" or "gemini".`);
+  }
+
+  const model = resolvedProvider === "gemini" ? geminiImageModel() : imageModel();
 
   let productSources: Awaited<ReturnType<typeof downloadImageSource>>[];
   try {
@@ -171,6 +187,7 @@ export async function executeGeneration(
 
   const generationSettings: GenerationSettings = {
     generationMode,
+    provider: resolvedProvider,
     category: category.id,
     templateId: template.id,
     templateName: template.name,
@@ -242,6 +259,7 @@ export async function executeGeneration(
     userId,
     requestId: body.requestId,
     status: "generating",
+    provider: resolvedProvider,
     originalImageUrl: generationMode === "reference" ? body.productImages[0] : undefined,
     productImages: generationMode === "reference" ? body.productImages : [],
     fabricImages: generationMode === "reference" ? body.fabricImages : [],
@@ -270,6 +288,37 @@ export async function executeGeneration(
   await saveGeneration(record);
 
   try {
+    // ── Gemini path ─────────────────────────────────────────────────────────
+    if (resolvedProvider === "gemini") {
+      if (!hasGeminiKey()) {
+        return fail(503, "GEMINI_API_KEY is not set on the server. Add it to .env and restart.", "missing_api_key");
+      }
+      const geminiResult = await generateGeminiImages({
+        prompt,
+        size: aspect.size,
+        quality: quality.id,
+        count: body.count,
+      });
+      const extension = geminiResult.mimeType === "image/jpeg" ? "jpg" : "png";
+      const contentType = geminiResult.mimeType;
+      const stored = await Promise.all(
+        geminiResult.images.map((buffer) => saveImage(buffer, extension, contentType, "generated")),
+      );
+      const completed: GenerationRecord = {
+        ...record,
+        status: "completed",
+        generatedImageUrls: stored.map((item) => item.url),
+        usage: {},
+        costUsd: 0,
+        costInr: 0,
+        durationMs: geminiResult.durationMs,
+        warning: warnings.join(" ") || undefined,
+      };
+      await saveGeneration(completed);
+      return { ok: true, generation: completed };
+    }
+
+    // ── OpenAI path ──────────────────────────────────────────────────────────
     const result = await generateProductImages({
       images: [
         ...productSources.map((source, index) => ({
@@ -334,7 +383,10 @@ export async function executeGeneration(
     await saveGeneration(completed);
     return { ok: true, generation: completed };
   } catch (error) {
-    const friendly = describeOpenAIError(error);
+    const friendly =
+      resolvedProvider === "gemini"
+        ? describeGeminiError(error)
+        : describeOpenAIError(error);
     logError("generate", error);
     await saveGeneration({
       ...record,

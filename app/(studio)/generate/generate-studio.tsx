@@ -186,6 +186,8 @@ export function GenerateStudio({
   initialSubjectId,
   reuseId,
   model,
+  geminiModel,
+  defaultProvider = "openai",
 }: {
   templates: TemplateRecord[];
   settings: AppSettings;
@@ -194,6 +196,8 @@ export function GenerateStudio({
   initialSubjectId: string;
   reuseId: string;
   model: string;
+  geminiModel?: string;
+  defaultProvider?: "openai" | "gemini";
 }) {
   const enabledTemplates = templates.filter((template) => template.enabled);
   const initialTemplate = enabledTemplates.find((item) => item.id === initialTemplateId) ?? enabledTemplates[0];
@@ -209,6 +213,8 @@ export function GenerateStudio({
   const [styleUrl, setStyleUrl] = useState(DEFAULT_STYLE_REFERENCE_URL);
   const [styleUrlInput, setStyleUrlInput] = useState(DEFAULT_STYLE_REFERENCE_URL);
   const [styleName, setStyleName] = useState("Default boutique reference");
+
+  const [provider, setProvider] = useState<"openai" | "gemini">(defaultProvider);
 
   const [category, setCategory] = useState("saree");
   const [templateId, setTemplateId] = useState(initialTemplate?.id ?? "");
@@ -250,6 +256,7 @@ export function GenerateStudio({
   const [connectionState, setConnectionState] = useState<APIConnectionState>("checking");
   const [connectionMessage, setConnectionMessage] = useState("Checking the server API key and image model.");
   const [serverImageModel, setServerImageModel] = useState(model);
+  const [serverGeminiModel, setServerGeminiModel] = useState(geminiModel ?? "gemini-2.0-flash-preview-image-generation");
 
   const productInputRef = useRef<HTMLInputElement>(null);
   const fabricInputRef = useRef<HTMLInputElement>(null);
@@ -385,16 +392,29 @@ export function GenerateStudio({
       ? result.generatedImageUrls[activeIndex]
       : result?.generatedImageUrls[0] ?? "";
 
+  // Load provider model names from the server on first render.
+  useEffect(() => {
+    void fetch("/api/images/generate")
+      .then((r) => r.json())
+      .then((data: { providers?: { openai?: { model?: string }; gemini?: { model?: string } } }) => {
+        if (data.providers?.openai?.model) setServerImageModel(data.providers.openai.model);
+        if (data.providers?.gemini?.model) setServerGeminiModel(data.providers.gemini.model);
+      })
+      .catch(() => { /* non-fatal */ });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const response = await fetch("/api/images/status", { cache: "no-store" });
+        const response = await fetch(`/api/images/status?provider=${provider}`, { cache: "no-store" });
         const data = (await response.json()) as {
           status?: string;
           imageModel?: string;
           message?: string;
           error?: string;
+          provider?: string;
         };
         if (cancelled) return;
         if (data.imageModel) setServerImageModel(data.imageModel);
@@ -414,7 +434,7 @@ export function GenerateStudio({
     return () => {
       cancelled = true;
     };
-  }, [model, connectionRefresh]);
+  }, [model, connectionRefresh, provider]);
 
   useEffect(() => {
     if (!reuseId || loadedReuse.current === reuseId) return;
@@ -649,6 +669,7 @@ export function GenerateStudio({
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
             requestId: newRequestId(),
+            provider,
             generationMode,
             productImages:
               generationMode === "reference" ? productImages.map((image) => image.url) : [],
@@ -685,7 +706,7 @@ export function GenerateStudio({
             retryAfterSeconds <= 30
           ) {
             setGenerationProgressMessage(
-              `OpenAI rate-limited the request. Retrying once in ${retryAfterSeconds} seconds.`,
+              `The image provider rate-limited the request. Retrying once in ${retryAfterSeconds} seconds.`,
             );
             await new Promise((resolve) => setTimeout(resolve, retryAfterSeconds * 1000));
             setGenerationProgressMessage("");
@@ -1400,6 +1421,40 @@ export function GenerateStudio({
           </Section>
 
           <div className="sticky bottom-0 border-t border-[var(--border)] bg-[var(--surface)]/95 p-4 backdrop-blur">
+            {/* ── AI Provider Selector ───────────────────────────────────────── */}
+            <div className="mb-3">
+              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
+                AI Image Provider
+              </p>
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-2)] p-1">
+                {(["openai", "gemini"] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    aria-pressed={provider === p}
+                    onClick={() => {
+                      setProvider(p);
+                      setConnectionState("checking");
+                      setConnectionMessage("Checking the server API key and image model.");
+                      setConnectionRefresh((v) => v + 1);
+                    }}
+                    className={cn(
+                      "rounded-lg px-3 py-2 text-center text-[11px] transition",
+                      provider === p
+                        ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-sm"
+                        : "text-[var(--muted)] hover:text-[var(--ink)]",
+                    )}
+                  >
+                    <span className="block font-medium uppercase tracking-wider">
+                      {p === "openai" ? "OpenAI" : "Gemini"}
+                    </span>
+                    <span className="mt-0.5 block truncate text-[9px] font-normal normal-case tracking-normal text-[var(--muted-2)]">
+                      {p === "openai" ? serverImageModel : serverGeminiModel}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="mb-3 rounded-xl border border-[var(--border)] bg-[var(--surface-2)] p-3">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--muted)]">
@@ -1435,10 +1490,10 @@ export function GenerateStudio({
                   <div className="min-w-0">
                     <p className="text-[10px] font-medium text-[var(--ink)]">
                       {connectionState === "connected"
-                        ? "OpenAI connected"
+                        ? `${provider === "gemini" ? "Gemini" : "OpenAI"} connected`
                         : connectionState === "error"
-                          ? "OpenAI connection issue"
-                          : "Checking OpenAI connection"}
+                          ? `${provider === "gemini" ? "Gemini" : "OpenAI"} connection issue`
+                          : `Checking ${provider === "gemini" ? "Gemini" : "OpenAI"} connection`}
                     </p>
                     <p className="mt-0.5 text-[9px] leading-relaxed text-[var(--muted-2)]">
                       {connectionMessage}
@@ -1447,8 +1502,8 @@ export function GenerateStudio({
                 </div>
                 <button
                   type="button"
-                  aria-label="Check OpenAI connection"
-                  title="Check OpenAI connection"
+                  aria-label="Check API connection"
+                  title="Check API connection"
                   disabled={connectionState === "checking"}
                   onClick={() => {
                     setConnectionState("checking");
@@ -1468,7 +1523,7 @@ export function GenerateStudio({
                   Text input ≈ {estimate.textInputTokens.toLocaleString()} tokens · image input ≈{" "}
                   {estimate.imageInputTokens.toLocaleString()} tokens · image output ≈{" "}
                   {estimate.outputTokens.toLocaleString()} tokens. The final cost uses the usage
-                  values returned by OpenAI.
+                  values returned by {provider === "gemini" ? "Gemini" : "OpenAI"}.
                 </p>
               </details>
             </div>

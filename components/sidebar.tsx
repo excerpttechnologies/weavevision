@@ -1,17 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 import {
   Gauge,
   History,
   Images,
   Layers,
   LayoutDashboard,
-  LogOut,
   Menu,
   Settings,
+  ShieldCheck,
   Sparkles,
   Users,
   Wand2,
@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "./theme-toggle";
+import { UserMenu } from "./user-menu";
 
 const NAV = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
@@ -31,6 +32,7 @@ const NAV = [
   { href: "/gallery", label: "My Gallery", icon: Images },
   { href: "/usage", label: "API Usage", icon: Gauge },
   { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/admin/users", label: "User Management", icon: ShieldCheck, adminOnly: true },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -38,11 +40,11 @@ function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+function NavLinks({ onNavigate, isAdmin = false }: { onNavigate?: () => void; isAdmin?: boolean }) {
   const pathname = usePathname();
   return (
     <nav className="flex flex-col gap-1">
-      {NAV.map((item) => {
+      {NAV.filter((item) => !("adminOnly" in item) || (item as { adminOnly?: boolean }).adminOnly !== true || isAdmin).map((item) => {
         const active = isActive(pathname, item.href);
         return (
           <Link
@@ -91,20 +93,15 @@ function Brand() {
 }
 
 function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
-  const router = useRouter();
-  const [loggingOut, setLoggingOut] = useState(false);
-
-  async function logout() {
-    setLoggingOut(true);
-    try {
-      await fetch("/api/auth/logout", { method: "POST" });
-      router.push("/login");
-      router.refresh();
-    } finally {
-      setLoggingOut(false);
-    }
-  }
-
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  useEffect(() => {
+    void fetch("/api/auth/me")
+      .then((r) => r.ok ? r.json() : null)
+      .then((data: { user?: { role?: string } } | null) => {
+        setIsAdminUser(data?.user?.role === "admin");
+      })
+      .catch(() => undefined);
+  }, []);
   return (
     <div className="flex h-full flex-col">
       <div className="px-4 pb-6 pt-5">
@@ -126,31 +123,14 @@ function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
         <p className="px-3 pb-2 text-[9px] font-semibold uppercase tracking-[0.22em] text-slate-400/70">
           Studio
         </p>
-        <NavLinks onNavigate={onNavigate} />
+        <NavLinks onNavigate={onNavigate} isAdmin={isAdminUser} />
       </div>
 
       <div className="border-t border-white/10 p-3">
-        <div className="mb-2 flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.045] px-3 py-2">
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#31c7b8]/15 text-[10px] font-semibold text-[#72e3d7]">
-              AI
-            </span>
-            <div className="leading-tight">
-              <p className="text-xs font-medium text-white">Creative studio</p>
-              <p className="text-[10px] text-slate-400">AI workspace</p>
-            </div>
-          </div>
+        <UserMenu />
+        <div className="mt-1.5 flex items-center justify-end px-1">
           <ThemeToggle className="text-slate-300 hover:bg-white/10 hover:text-white" />
         </div>
-        <button
-          type="button"
-          onClick={logout}
-          disabled={loggingOut}
-          className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-slate-300/75 transition hover:bg-white/[0.07] hover:text-white disabled:opacity-50"
-        >
-          <LogOut className="h-3.5 w-3.5" />
-          {loggingOut ? "Signing out…" : "Sign out"}
-        </button>
       </div>
     </div>
   );

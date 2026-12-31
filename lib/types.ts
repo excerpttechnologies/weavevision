@@ -1,3 +1,30 @@
+export type UserRole = "admin" | "user";
+export type UserStatus = "active" | "inactive";
+
+export type UserRecord = {
+  id: string;
+  kind: "user";
+  fullName: string;
+  email: string;
+  username: string;
+  passwordHash: string;
+  role: UserRole;
+  status: UserStatus;
+  mustChangePassword: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt?: string;
+};
+
+export type PasswordResetToken = {
+  id: string;
+  kind: "password-reset";
+  userId: string;
+  token: string;
+  expiresAt: string;
+  usedAt?: string;
+};
+
 export type ProductAttributes = {
   category?: string;
   primaryColor?: string;
@@ -29,8 +56,11 @@ export type CostBreakdown = {
   isEstimate: boolean;
 };
 
+export type AiProvider = "openai" | "gemini";
+
 export type GenerationSettings = {
   generationMode?: "reference" | "text";
+  provider?: AiProvider;
   category: string;
   templateId: string;
   templateName?: string;
@@ -54,6 +84,7 @@ export type GenerationRecord = {
   userId: string;
   requestId: string;
   status: "generating" | "completed" | "failed";
+  provider?: AiProvider;
   originalImageUrl?: string;
   productImages: string[];
   fabricImages: string[];
