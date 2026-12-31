@@ -12,6 +12,7 @@ type ImageModelPricing = {
  * on 2026-12-21. Prices are USD per 1M tokens.
  */
 export const IMAGE_MODELS: Record<string, ImageModelPricing> = {
+  // ── OpenAI image models ──────────────────────────────────────────────────
   "gpt-image-2.6-sunburst": {
     label: "GPT Image 2.6 Sunburst",
     textInputPerMillion: 5,
@@ -42,12 +43,50 @@ export const IMAGE_MODELS: Record<string, ImageModelPricing> = {
     imageInputPerMillion: 8,
     imageOutputPerMillion: 30,
   },
+  "gpt-image-1": {
+    label: "GPT Image 1",
+    textInputPerMillion: 5,
+    imageInputPerMillion: 10,
+    imageOutputPerMillion: 40,
+  },
+  // ── Gemini image models ──────────────────────────────────────────────────
+  // Pricing: Google AI flat per-image rates converted to approximate token
+  // equivalents for the shared estimate calculation.
+  // gemini-2.0-flash-preview-image-generation: ~$0.039 per image (1024×1024)
+  // Approximated as token rates; actual billing is per-image not per-token.
+  "gemini-2.0-flash-preview-image-generation": {
+    label: "Gemini 2.0 Flash Image",
+    textInputPerMillion: 0.1,
+    imageInputPerMillion: 0.1,
+    imageOutputPerMillion: 39_000, // ~$0.039 per image, expressed per 1M output tokens
+  },
+  "gemini-2.0-flash-exp-image-generation": {
+    label: "Gemini 2.0 Flash Exp Image",
+    textInputPerMillion: 0.1,
+    imageInputPerMillion: 0.1,
+    imageOutputPerMillion: 39_000,
+  },
+  "imagen-3.0-generate-002": {
+    label: "Imagen 3",
+    textInputPerMillion: 0,
+    imageInputPerMillion: 0,
+    imageOutputPerMillion: 0, // flat $0.03–$0.04 per image; shown as ~$0.00 until actual
+  },
 };
 
 export const IMAGE_MODEL_IDS = Object.keys(IMAGE_MODELS);
 
-export function getImageModelPricing(model: string): ImageModelPricing {
-  return IMAGE_MODELS[model] ?? IMAGE_MODELS["gpt-image-2.6-sunburst"];
+/** Returns pricing for a known model, or a zero-cost placeholder for unknowns. */
+export function getImageModelPricing(model: string): ImageModelPricing & { isUnknown?: boolean } {
+  if (IMAGE_MODELS[model]) return IMAGE_MODELS[model];
+  // Unknown model — return zero rates so we never silently show another provider's price.
+  return {
+    label: model,
+    textInputPerMillion: 0,
+    imageInputPerMillion: 0,
+    imageOutputPerMillion: 0,
+    isUnknown: true,
+  };
 }
 
 export function imageModelLabel(model: string): string {

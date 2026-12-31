@@ -256,7 +256,7 @@ export function GenerateStudio({
   const [connectionState, setConnectionState] = useState<APIConnectionState>("checking");
   const [connectionMessage, setConnectionMessage] = useState("Checking the server API key and image model.");
   const [serverImageModel, setServerImageModel] = useState(model);
-  const [serverGeminiModel, setServerGeminiModel] = useState(geminiModel ?? "gemini-2.0-flash-preview-image-generation");
+  const [serverGeminiModel, setServerGeminiModel] = useState(geminiModel ?? "");
 
   const productInputRef = useRef<HTMLInputElement>(null);
   const fabricInputRef = useRef<HTMLInputElement>(null);
@@ -343,10 +343,11 @@ export function GenerateStudio({
   ]);
 
   const finalPrompt = editedPrompt ?? prompt;
+  const activeModel = provider === "gemini" ? serverGeminiModel : serverImageModel;
   const estimate = useMemo(
     () =>
       estimateGenerationCost({
-        model: serverImageModel,
+        model: activeModel,
         quality,
         size: aspectOption.size,
         promptChars: finalPrompt.length,
@@ -361,7 +362,7 @@ export function GenerateStudio({
         usdToInr: settings.usdToInr,
       }),
     [
-      serverImageModel,
+      activeModel,
       quality,
       aspectOption.size,
       finalPrompt.length,
@@ -417,7 +418,11 @@ export function GenerateStudio({
           provider?: string;
         };
         if (cancelled) return;
-        if (data.imageModel) setServerImageModel(data.imageModel);
+        // Update only the model state for the provider that was actually checked.
+        if (data.imageModel) {
+          if (provider === "gemini") setServerGeminiModel(data.imageModel);
+          else setServerImageModel(data.imageModel);
+        }
         if (!response.ok || data.status !== "connected") {
           throw new Error(data.error ?? "The API connection could not be verified.");
         }
@@ -1473,7 +1478,7 @@ export function GenerateStudio({
               </p>
               <p className="mt-0.5 text-[10px] text-[var(--muted-2)]">
                 {count} image{count > 1 ? "s" : ""} · {qualityOption.label} · {aspectOption.size} ·{" "}
-                {imageModelLabel(serverImageModel)} · <code>{serverImageModel}</code>
+                {imageModelLabel(activeModel)} · <code>{activeModel}</code>
               </p>
               <div className="mt-2 flex items-start justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2">
                 <div className="flex min-w-0 items-start gap-2">
@@ -1523,7 +1528,7 @@ export function GenerateStudio({
                   Text input ≈ {estimate.textInputTokens.toLocaleString()} tokens · image input ≈{" "}
                   {estimate.imageInputTokens.toLocaleString()} tokens · image output ≈{" "}
                   {estimate.outputTokens.toLocaleString()} tokens. The final cost uses the usage
-                  values returned by {provider === "gemini" ? "Gemini" : "OpenAI"}.
+                  values returned by {provider === "gemini" ? "Gemini" : "OpenAI"} for model {activeModel}.
                 </p>
               </details>
             </div>
