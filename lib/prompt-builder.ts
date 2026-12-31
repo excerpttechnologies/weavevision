@@ -46,9 +46,12 @@ function attributeLines(attributes?: ProductAttributes): string {
   const lines = labels
     .filter(([key]) => attributes[key]?.trim())
     .map(([key, label]) => `- ${label}: ${attributes[key]!.trim()}`);
-  return lines.length
-    ? `PRODUCT ATTRIBUTES OBSERVED IN THE REFERENCE (correct these only if the reference clearly shows something else):\n${lines.join("\n")}`
-    : "";
+  if (!lines.length) return "";
+  return [
+    "CONFIRMED PRODUCT ATTRIBUTES — these were extracted from the reference image and MUST be reproduced exactly:",
+    ...lines.map((l) => `  ${l}`),
+    "Do not alter any of these attributes. If the body colour is listed as 'deep purple', the output must be deep purple.",
+  ].join("\n");
 }
 
 export function findSubject(

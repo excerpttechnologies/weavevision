@@ -596,7 +596,7 @@ export function GenerateStudio({
       const response = await fetch("/api/images/analyze", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ imageUrls: urls, category }),
+        body: JSON.stringify({ imageUrls: urls, category, provider }),
       });
       const data = (await response.json()) as {
         attributes?: ProductAttributes;

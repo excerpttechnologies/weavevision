@@ -295,6 +295,13 @@ export async function executeGeneration(
       }
       const geminiResult = await generateGeminiImages({
         prompt,
+        // Pass the actual product image bytes so Gemini uses them as reference.
+        // productSources already contains the downloaded product + fabric images.
+        images: productSources.map((source, index) => ({
+          buffer: source.buffer,
+          contentType: source.contentType,
+          filename: `product-reference-${index + 1}.${source.extension}`,
+        })),
         size: aspect.size,
         quality: quality.id,
         count: body.count,

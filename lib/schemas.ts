@@ -50,6 +50,7 @@ export const generateSchema = z.object({
 export const analyzeSchema = z.object({
   imageUrls: z.array(z.string().min(1).max(2048)).min(1).max(3),
   category: z.string().max(40).optional(),
+  provider: z.enum(["openai", "gemini"]).optional(),
 });
 
 export const importSchema = z.object({

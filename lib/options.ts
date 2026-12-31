@@ -4,7 +4,16 @@ export const DEFAULT_STYLE_REFERENCE_URL =
   "https://5.imimg.com/data5/SELLER/Default/2024/3/397890291/IN/LK/ZB/98782243/8-1000x1000.jpeg";
 
 export const PRODUCT_FIDELITY_INSTRUCTIONS =
-  "The uploaded product image is the authoritative reference for the product. Preserve the original colours, patterns, borders, motifs, texture and pallu as closely as possible. Change only the presentation, draping, model, background and photography. Do not redesign the product, introduce new embroidery, change its colours or copy the garment from the style reference.";
+  "CRITICAL — EXACT PRODUCT REPRODUCTION: The uploaded reference image is the ONLY authoritative source for this product. " +
+  "You MUST reproduce the exact body colour (do not change it under any circumstances), " +
+  "exact motif shape, motif size, motif spacing, motif colour, " +
+  "exact border width, border colour, border pattern, " +
+  "exact weave texture and any zari/embroidery details visible in the reference. " +
+  "Change ONLY: drape style, mannequin or model, background, camera angle, lighting. " +
+  "Do NOT: add new embroidery, change any colour, add florals, change border style, invent patterns not in the reference, " +
+  "or copy any garment from a style reference or model reference image. " +
+  "If the reference shows a purple saree with gold motifs, the output MUST show a purple saree with the same gold motifs. " +
+  "Failure to match the reference is unacceptable.";
 
 export const AI_LABEL_NOTICE =
   "AI-generated visualization. A human must review this image before it is used as an actual e-commerce product photograph.";

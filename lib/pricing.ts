@@ -55,6 +55,7 @@ export function imageModelLabel(model: string): string {
 }
 
 export const VISION_PRICING: Record<string, { inputPerMillion: number; outputPerMillion: number }> = {
+  // OpenAI vision models
   "gpt-6.2-sol": { inputPerMillion: 2, outputPerMillion: 10 },
   "gpt-6.2-astra": { inputPerMillion: 8, outputPerMillion: 40 },
   "gpt-6.1-terra": { inputPerMillion: 1, outputPerMillion: 5 },
@@ -68,6 +69,13 @@ export const VISION_PRICING: Record<string, { inputPerMillion: number; outputPer
   "gpt-4.1-mini": { inputPerMillion: 0.4, outputPerMillion: 1.6 },
   "gpt-4o": { inputPerMillion: 2.5, outputPerMillion: 10 },
   "gpt-4o-mini": { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+  // Gemini vision models (rates per 1M tokens, Google AI pricing)
+  "gemini-2.0-flash": { inputPerMillion: 0.1, outputPerMillion: 0.4 },
+  "gemini-2.0-flash-lite": { inputPerMillion: 0.075, outputPerMillion: 0.3 },
+  "gemini-1.5-flash": { inputPerMillion: 0.075, outputPerMillion: 0.3 },
+  "gemini-1.5-pro": { inputPerMillion: 1.25, outputPerMillion: 5 },
+  "gemini-2.5-flash": { inputPerMillion: 0.15, outputPerMillion: 0.6 },
+  "gemini-2.5-pro": { inputPerMillion: 1.25, outputPerMillion: 10 },
 };
 
 export function getVisionPricing(model: string) {
