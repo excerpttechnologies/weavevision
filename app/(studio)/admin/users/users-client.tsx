@@ -84,7 +84,22 @@ export function AdminUsersClient() {
     }
   }
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const r = await fetch("/api/admin/users");
+        const data = (await r.json()) as { users?: SafeUser[]; error?: string };
+        if (cancelled) return;
+        if (r.ok && data.users) setUsers(data.users);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function showToast(msg: string) {
     setToast(msg);

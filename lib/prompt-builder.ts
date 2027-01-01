@@ -9,6 +9,7 @@ import {
 } from "./options";
 import { MODEL_LIBRARY } from "./models";
 import type {
+  ErpPromptContext,
   GenerationSettings,
   ModelProfile,
   ProductAttributes,
@@ -27,7 +28,44 @@ export type BuildPromptInput = {
   outfitType?: string;
   includeAILabel?: boolean;
   subject?: ModelProfile;
+  /** ERP / manual product identity used as generation context (never rendered in the image). */
+  erp?: ErpPromptContext;
 };
+
+/** Category ids that describe loose fabric or a draped textile rather than a stitched garment. */
+const FABRIC_CATEGORY_IDS = new Set(["raw-fabric", "dupatta"]);
+
+/** ERP identity block used as generation context. ERP defines WHAT the product is, images define HOW it looks. */
+function erpIdentitySection(erp?: ErpPromptContext): string {
+  if (!erp) return "";
+  const lines: string[] = [];
+  if (erp.barcode) lines.push(`- Barcode: ${erp.barcode}`);
+  if (erp.printDescription) lines.push(`- ERP Print Description: ${erp.printDescription}`);
+  if (erp.productCategory) lines.push(`- Product Category: ${erp.productCategory}`);
+  if (erp.itemCode) lines.push(`- Item Code: ${erp.itemCode}`);
+  if (erp.fabricType) lines.push(`- Fabric Type: ${erp.fabricType}`);
+  if (erp.attributes?.length) lines.push(`- ERP attributes: ${erp.attributes.join("; ")}`);
+  if (!lines.length) return "";
+  const identity = erp.printDescription
+    ? `The ERP identifies this product as ${erp.printDescription}.`
+    : erp.source === "manual"
+      ? "Use the manually approved product description above to understand what this product is."
+      : erp.source === "ai"
+        ? "No ERP product description is available; rely on the reference photographs for product identity and visible details."
+        : "Use the supplied product metadata only to understand what this product is.";
+  return [
+    "ERP PRODUCT IDENTITY — generation context only, never render this text or any label inside the image:",
+    ...lines,
+    identity,
+    "ERP information defines what the product is; the reference photographs define how it visibly looks. Never invent or alter visible details.",
+  ].join("\n");
+}
+
+const NEGATIVE_INSTRUCTIONS =
+  "NEGATIVE INSTRUCTIONS: Do not redesign the product, invent motifs, change colours, add embroidery or introduce additional borders. " +
+  "Do not add, remove or move zari work, prints, embroidery or patterns that are not clearly present in the reference photographs. " +
+  "Do not turn loose fabric into a stitched garment or vice versa. " +
+  "Do not render any text, captions, labels, watermarks, logos, numbers or barcodes inside the image.";
 
 function attributeLines(attributes?: ProductAttributes): string {
   if (!attributes) return "";
@@ -100,6 +138,7 @@ export function buildPrompt(input: BuildPromptInput): string {
     productImageCount = 1,
     outfitType,
     includeAILabel,
+    erp,
   } = input;
 
   if (finalPrompt?.trim()) {
@@ -136,7 +175,11 @@ export function buildPrompt(input: BuildPromptInput): string {
   const categoryInstruction =
     category === "Saree"
       ? "Use accurate traditional Nivi draping, front pleats and the pallu over the left shoulder. Keep the full saree, border and pallu in frame."
-      : `Present the ${category.toLowerCase()} as a real, wearable finished garment with accurate construction and natural fabric folds.`;
+      : settings.category === "dupatta"
+        ? "Present the dupatta as an elegant flowing textile with graceful soft folds, keeping the full fabric, border and woven details visible."
+        : FABRIC_CATEGORY_IDS.has(settings.category)
+          ? "Present this as premium textile fabric photography: arrange the cloth in elegant natural folds or a clean flat arrangement that shows the complete weave, border and pattern. Do not turn loose fabric into a stitched garment and do not add a mannequin or model."
+          : `Present the ${category.toLowerCase()} as a real, wearable finished garment with accurate construction and natural fabric folds.`;
 
   const outfitInstruction =
     settings.templateId === "fabric-to-outfit"
@@ -161,6 +204,7 @@ export function buildPrompt(input: BuildPromptInput): string {
 
   const sections = [
     baseInstructions,
+    erpIdentitySection(erp),
     `PRODUCT CATEGORY: ${category}. ${categoryInstruction}`,
     `SUBJECT: ${subject?.prompt ?? "a full-length female mannequin"}. ${
       settings.subjectId === "product-only"
@@ -174,6 +218,7 @@ export function buildPrompt(input: BuildPromptInput): string {
     outfitInstruction,
     referenceRole,
     `PRODUCT FIDELITY INSTRUCTIONS: ${PRODUCT_FIDELITY_INSTRUCTIONS}`,
+    NEGATIVE_INSTRUCTIONS,
     "Finish as a clean, high-end Indian textile catalog photograph. No watermark, no added text, no logo and no unnecessary accessories.",
     includeAILabel || settings.templateId === "fabric-to-outfit" ? AI_LABEL_NOTICE : "",
     customInstructions?.trim()

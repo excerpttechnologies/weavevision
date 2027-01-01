@@ -1,18 +1,47 @@
+import crypto from "node:crypto";
 import type { GenerateInput } from "./generation-core";
-import type { BulkItem, BulkJobRecord, BulkJobStatus } from "./types";
+import type { BulkItem, BulkJobRecord, BulkJobStatus, ErpPromptContext } from "./types";
 
 /** Idempotency key for one product of a bulk job. */
 export function bulkRequestId(jobId: string, itemId: string): string {
   return `bulk:${jobId}:${itemId}`;
 }
 
+/**
+ * Deterministic generation identity for R2 catalog automation. It includes the
+ * product, R2 folder, ERP metadata fingerprint and the generation configuration
+ * so an unchanged product never triggers duplicate paid generation, while a
+ * changed ERP Print Description gets a new identity.
+ */
+export function catalogRequestId(input: {
+  userId: string;
+  folder: string;
+  productKey: string;
+  erpFingerprint?: string;
+  configKey: string;
+}): string {
+  const payload = [
+    input.userId,
+    input.folder,
+    input.productKey,
+    input.erpFingerprint ?? "no-erp",
+    input.configKey,
+  ].join("|");
+  const digest = crypto.createHash("sha256").update(payload).digest("hex").slice(0, 32);
+  const readable = `catalog:${input.folder}:${input.productKey}`
+    .replace(/\s+/g, "-")
+    .slice(0, 84);
+  return `${readable}:${digest}`;
+}
+
 /** Build the single-image generation request for one bulk job product. */
 export function bulkItemInput(
   job: Pick<BulkJobRecord, "id" | "input">,
   item: Pick<BulkItem, "id" | "productImages" | "fabricImages">,
+  options: { requestId?: string; erpContext?: ErpPromptContext } = {},
 ): GenerateInput {
   return {
-    requestId: bulkRequestId(job.id, item.id),
+    requestId: options.requestId ?? bulkRequestId(job.id, item.id),
     provider: job.input.provider,
     generationMode: "reference",
     productImages: item.productImages,
@@ -31,6 +60,7 @@ export function bulkItemInput(
     attributes: job.input.attributes,
     finalPrompt: "",
     outfitType: job.input.outfitType,
+    erpContext: options.erpContext,
     savePromptAsIs: false,
   };
 }

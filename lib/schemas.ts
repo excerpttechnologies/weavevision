@@ -16,6 +16,16 @@ export const attributesSchema = z
   })
   .optional();
 
+export const erpContextSchema = z.object({
+  barcode: z.string().max(80).optional(),
+  printDescription: z.string().max(300).optional(),
+  productCategory: z.string().max(120).optional(),
+  itemCode: z.string().max(80).optional(),
+  fabricType: z.string().max(160).optional(),
+  attributes: z.array(z.string().max(160)).max(20).optional(),
+  source: z.enum(["erp", "manual", "ai"]).optional(),
+});
+
 export const generateSchema = z.object({
   requestId: z.string().min(8).max(120),
   provider: z.enum(["openai", "gemini"]).optional(),
@@ -36,6 +46,7 @@ export const generateSchema = z.object({
   attributes: attributesSchema,
   finalPrompt: z.string().max(12000).optional().default(""),
   outfitType: z.string().max(120).optional().default(""),
+  erpContext: erpContextSchema.optional(),
   savePromptAsIs: z.boolean().optional().default(false),
 }).superRefine((data, context) => {
   if (data.generationMode === "reference" && data.productImages.length === 0) {
@@ -124,3 +135,29 @@ export const bulkCreateSchema = z.object({
 });
 
 export type BulkCreateInput = z.infer<typeof bulkCreateSchema>;
+
+export const bulkAutomationCreateSchema = z.object({
+  requestId: z.string().min(8).max(120),
+  provider: z.enum(["openai", "gemini"]).optional(),
+  name: z.string().min(2).max(100),
+  folders: z.array(z.string().min(1).max(120)).min(1).max(100),
+  presentation: z.enum(["auto", "saree-draping", "fabric-photography"]),
+  productLimit: z.union([z.literal("all"), z.number().int().min(1).max(5000)]),
+  quality: z.enum(["low", "medium", "high"]),
+  processingMode: z.enum(["analyze_only", "analyze_generate"]),
+  skipGenerated: z.boolean().optional().default(true),
+  maxBudgetUsd: z.number().min(0).max(100000).optional().default(5),
+  /** Explicit user approval to continue with AI-only classification when ERP data is missing. */
+  allowMissingErpFallback: z.boolean().optional().default(false),
+});
+
+export type BulkAutomationCreateInput = z.infer<typeof bulkAutomationCreateSchema>;
+
+export const bulkManualDescriptionSchema = z.object({
+  itemId: z.string().min(1).max(160),
+  manualDescription: z.string().max(300).optional().default(""),
+});
+
+export const erpSyncSchema = z.object({
+  folders: z.array(z.string().min(1).max(120)).max(100).optional(),
+});

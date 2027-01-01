@@ -11,13 +11,42 @@ export type StoredImage = {
 };
 
 function r2Config() {
-  const accountId = process.env.R2_ACCOUNT_ID?.trim();
+  const endpointEnv = process.env.R2_ENDPOINT?.trim();
+  const accountId =
+    process.env.R2_ACCOUNT_ID?.trim() || accountIdFromEndpoint(endpointEnv);
   const accessKeyId = process.env.R2_ACCESS_KEY_ID?.trim();
   const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY?.trim();
   const bucket = process.env.R2_BUCKET_NAME?.trim();
-  const publicBase = process.env.R2_PUBLIC_BASE_URL?.trim().replace(/\/$/, "");
+  const publicBase = (
+    process.env.R2_PUBLIC_BASE_URL?.trim() ||
+    process.env.IMAGE_BASE_URL?.trim() ||
+    process.env.NEXT_PUBLIC_IMAGE_BASE_URL?.trim() ||
+    ""
+  ).replace(/\/$/, "");
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket || !publicBase) return null;
-  return { accountId, accessKeyId, secretAccessKey, bucket, publicBase };
+  return {
+    accountId,
+    accessKeyId,
+    secretAccessKey,
+    bucket,
+    publicBase,
+    endpoint: endpointEnv || r2Endpoint(accountId),
+  };
+}
+
+function accountIdFromEndpoint(endpoint?: string): string {
+  if (!endpoint) return "";
+  try {
+    const host = new URL(endpoint).hostname;
+    const match = host.match(/^([a-z0-9-]+)\.r2\.cloudflarestorage\.com$/i);
+    return match ? match[1] : "";
+  } catch {
+    return "";
+  }
+}
+
+export function isR2Configured(): boolean {
+  return r2Config() !== null;
 }
 
 export function storageMode(): "r2" | "local" {
@@ -36,7 +65,7 @@ async function r2Client() {
     config,
     client: new S3Client({
       region: "auto",
-      endpoint: r2Endpoint(config.accountId),
+      endpoint: config.endpoint,
       credentials: {
         accessKeyId: config.accessKeyId,
         secretAccessKey: config.secretAccessKey,
@@ -109,6 +138,62 @@ async function readR2Image(key: string): Promise<Buffer> {
   if (!result.Body) throw new Error("The stored image is empty.");
   const bytes = await result.Body.transformToByteArray();
   return Buffer.from(bytes);
+}
+
+/** Public URL for an object key in the configured R2 bucket. */
+export function r2PublicUrl(key: string): string {
+  const config = r2Config();
+  if (!config) throw new Error("Cloudflare R2 is not configured.");
+  return `${config.publicBase}/${key.replace(/^\/+/, "")}`;
+}
+
+/** Read an object from the R2 bucket by key without modifying it. */
+export async function downloadR2Key(key: string): Promise<{
+  buffer: Buffer;
+  contentType: string;
+  extension: string;
+}> {
+  if (!isR2Configured()) throw new Error("Cloudflare R2 is not configured.");
+  const buffer = await readR2Image(key);
+  const contentType = contentTypeForKey(key);
+  return { buffer, contentType, extension: extensionForContentType(contentType) };
+}
+
+export type R2ObjectEntry = {
+  key: string;
+  size: number;
+  lastModified?: string;
+};
+
+/** List every object under an R2 prefix (paginated, read-only). */
+export async function listR2Objects(prefix: string): Promise<R2ObjectEntry[]> {
+  if (!isR2Configured()) throw new Error("Cloudflare R2 is not configured.");
+  const { client, config } = await r2Client();
+  const { ListObjectsV2Command } = await import("@aws-sdk/client-s3");
+  const entries: R2ObjectEntry[] = [];
+  let token: string | undefined;
+  for (let page = 0; page < 100; page += 1) {
+    const response = await client.send(
+      new ListObjectsV2Command({
+        Bucket: config.bucket,
+        Prefix: prefix,
+        MaxKeys: 1000,
+        ContinuationToken: token,
+      }),
+    );
+    for (const item of response.Contents ?? []) {
+      if (!item.Key) continue;
+      entries.push({
+        key: item.Key,
+        size: item.Size ?? 0,
+        lastModified: item.LastModified?.toISOString(),
+      });
+    }
+    if (!response.IsTruncated) break;
+    token = response.NextContinuationToken;
+    if (!token) break;
+  }
+  return entries;
 }
 
 const MODELS_DIR = path.join(process.cwd(), "public", "models");

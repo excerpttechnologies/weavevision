@@ -96,6 +96,7 @@ export type GenerationRecord = {
   templateId: string;
   prompt: string;
   attributes: ProductAttributes;
+  erpContext?: ErpPromptContext;
   settings: GenerationSettings;
   model: string;
   visionModel?: string;
@@ -162,7 +163,65 @@ export type ModelProfile = {
   custom?: boolean;
 };
 
-export type BulkItemStatus = "queued" | "processing" | "completed" | "failed";
+export type BulkItemStatus = "queued" | "processing" | "analyzed" | "completed" | "failed" | "skipped" | "needs_review";
+
+export type CatalogPresentation = "auto" | "saree-draping" | "fabric-photography";
+export type CatalogProcessingMode = "analyze_only" | "analyze_generate";
+export type CatalogProductKind = "saree" | "fabric" | "other-textile";
+export type CatalogProductStatus = "pending" | "generated" | "analyzed" | "failed" | "needs_review";
+
+/** ERP match outcomes shown in the R2 Image Library and Automation Dashboard. */
+export type ErpMatchStatus =
+  | "matched"
+  | "not_found"
+  | "print_description_missing"
+  | "conflict"
+  | "unavailable"
+  | "manual";
+
+/** Read-only snapshot of the Woven Essence ERP barcodeLabel data for one product. */
+export type ErpProductSnapshot = {
+  barcodeNo: string;
+  printDescription: string;
+  /** Actual ERP field that supplied the print description (printDescription, description, supplierDescription). */
+  printDescriptionField?: string;
+  itemCode?: string;
+  productName?: string;
+  productCategory?: string;
+  supplierDescription?: string;
+  fabricType?: string;
+  colour?: string;
+  attributes?: string[];
+  referenceCode?: string;
+  imageUrls?: string[];
+  status?: string;
+  source?: string;
+  matchedRecords?: number;
+  conflictSummary?: string[];
+  /** Stable hash of the identity fields so ERP changes can be detected without regenerating. */
+  fingerprint?: string;
+  fetchedAt?: string;
+};
+
+/** ERP identity context passed to the server-side prompt builder. */
+export type ErpPromptContext = {
+  barcode?: string;
+  printDescription?: string;
+  productCategory?: string;
+  itemCode?: string;
+  fabricType?: string;
+  attributes?: string[];
+  source?: "erp" | "manual" | "ai";
+};
+
+export type FidelityCheck = {
+  checked: boolean;
+  passed: boolean;
+  score?: number;
+  issues: string[];
+  note?: string;
+  costUsd?: number;
+};
 
 export type BulkItem = {
   id: string;
@@ -174,6 +233,41 @@ export type BulkItem = {
   generationId?: string;
   error?: string;
   createdAt: string;
+  /** R2 source folder name (relative to the images/ prefix) for automation jobs. */
+  sourceFolder?: string;
+  /** Stable product key inside the source folder, used for skip rules and history. */
+  sourceProductKey?: string;
+  /** Every R2 object key grouped into this product. Source objects are never modified. */
+  sourceImageKeys?: string[];
+  /** Short live worker stage label for processing progress. */
+  stage?: string;
+  /** Barcode extracted from the R2 object key, e.g. 12A1833. */
+  barcode?: string;
+  erpMatchStatus?: ErpMatchStatus;
+  /** Machine-readable status, e.g. ERP_RECORD_NOT_FOUND or PRINT_DESCRIPTION_MISSING. */
+  erpMatchCode?: string;
+  /** Read-only ERP metadata snapshot associated with this product. */
+  erp?: ErpProductSnapshot;
+  erpFingerprint?: string;
+  generatedErpFingerprint?: string;
+  erpSyncedAt?: string;
+  /** True when the live ERP record differs from the snapshot used for an earlier generation. */
+  erpChanged?: boolean;
+  /** Product description entered manually by a reviewer when ERP data is missing. */
+  manualDescription?: string;
+  reviewRequired?: boolean;
+  reviewReason?: string;
+  /** Vision analysis of the product, filled by the automation worker. */
+  analysis?: ProductAttributes;
+  productKind?: CatalogProductKind;
+  selectedTemplateId?: string;
+  selectedTemplateName?: string;
+  prompt?: string;
+  fidelityCheck?: FidelityCheck;
+  /** Generated catalog image URL (stored separately from the original R2 source). */
+  generatedImageUrl?: string;
+  /** Folder-wise output key prefix, e.g. outputs/6A. */
+  outputPrefix?: string;
 };
 
 export type BulkJobStatus =
@@ -200,6 +294,21 @@ export type BulkJobInput = {
   styleReferenceUrl: string;
 };
 
+export type BulkAutomationConfig = {
+  source: "r2";
+  folders: string[];
+  presentation: CatalogPresentation;
+  productLimit: number | "all";
+  processingMode: CatalogProcessingMode;
+  skipGenerated: boolean;
+  maxBudgetUsd: number;
+  totalSourceImages: number;
+  /** Products planned per selected folder after skip rules and the product limit. */
+  folderProducts: Record<string, number>;
+  /** Explicit user approval to use AI-only classification when ERP data is missing. */
+  allowMissingErpFallback?: boolean;
+};
+
 export type BulkJobRecord = {
   id: string;
   kind: "bulk-job";
@@ -216,16 +325,53 @@ export type BulkJobRecord = {
   totalItems: number;
   completedItems: number;
   failedItems: number;
+  skippedItems?: number;
+  needsReviewItems?: number;
   usage: TokenUsage;
   estimatedCostUsd: number;
   costUsd: number;
   costInr: number;
   usdToInr: number;
   error?: string;
+  automation?: BulkAutomationConfig;
   createdAt: string;
   updatedAt: string;
   startedAt?: string;
   finishedAt?: string;
+};
+
+/** Per-product history for R2 catalog automation, used for folder stats and skip rules. */
+export type CatalogProductRecord = {
+  id: string;
+  kind: "catalog-product";
+  userId: string;
+  folder: string;
+  productKey: string;
+  label: string;
+  imageKeys: string[];
+  status: CatalogProductStatus;
+  jobId?: string;
+  generationId?: string;
+  templateId?: string;
+  productKind?: CatalogProductKind;
+  outputPrefix?: string;
+  error?: string;
+  barcode?: string;
+  erpMatchStatus?: ErpMatchStatus;
+  erpMatchCode?: string;
+  erp?: ErpProductSnapshot;
+  erpFingerprint?: string;
+  generatedErpFingerprint?: string;
+  erpSyncedAt?: string;
+  erpChanged?: boolean;
+  manualDescription?: string;
+  analysis?: ProductAttributes;
+  selectedTemplateName?: string;
+  prompt?: string;
+  generatedImageUrl?: string;
+  fidelityCheck?: FidelityCheck;
+  reviewReason?: string;
+  updatedAt: string;
 };
 
 export type BackgroundOption = {

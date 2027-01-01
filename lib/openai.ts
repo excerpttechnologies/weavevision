@@ -148,6 +148,7 @@ const ATTRIBUTE_SCHEMA = {
 export async function analyzeProduct(
   imageDataUrls: string[],
   categoryHint?: string,
+  erpDescription?: string,
 ): Promise<{ attributes: ProductAttributes; usage?: TokenUsage; model: string }> {
   const model = visionModel();
   const openai = getClient();
@@ -165,6 +166,9 @@ export async function analyzeProduct(
                 "Look at the supplied garment or fabric photograph and describe only what is clearly visible.",
                 "Do not guess fabric composition. Use an empty string when a field is not visible.",
                 categoryHint ? `The user says the category is ${categoryHint}.` : "",
+                erpDescription
+                  ? `The ERP record describes this product as "${erpDescription}". Use that only to understand the intended product type; describe only what is visibly present in the photographs. If the visible product clearly differs (for example colour or fibre), report the visible attributes accurately.`
+                  : "",
                 "Return concise attribute values: colours as plain colour names, designs as short phrases, and no marketing language.",
               ]
                 .filter(Boolean)

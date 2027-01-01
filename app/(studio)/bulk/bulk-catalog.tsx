@@ -1,14 +1,20 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  Database,
   Download,
+  Eye,
   FileText,
+  FolderOpen,
   ImagePlus,
   Layers,
   Play,
@@ -23,6 +29,17 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { bulkJobStatusLabel, isBulkJobActive } from "@/lib/bulk";
+import {
+  CATALOG_PRESENTATION_OPTIONS,
+  CATALOG_PROCESSING_MODE_OPTIONS,
+  CATALOG_PRODUCT_LIMITS,
+  CATALOG_QUALITY_OPTIONS,
+  ERP_MATCH_BADGE_VARIANT,
+  ERP_MATCH_STATUS_LABELS,
+  shouldSkipProduct,
+  type CatalogFolderSummary,
+  type CatalogProductLimit,
+} from "@/lib/catalog-automation";
 import { MODEL_LIBRARY } from "@/lib/models";
 import {
   ASPECT_OPTIONS,
@@ -46,15 +63,25 @@ import type {
   AppSettings,
   BulkItem,
   BulkJobRecord,
+  CatalogPresentation,
+  CatalogProcessingMode,
+  CatalogProductKind,
   CustomModelRecord,
   GenerationSettings,
   ModelProfile,
   TemplateRecord,
 } from "@/lib/types";
 import { cn, formatDateTime } from "@/lib/utils";
+import { AutomationItemsTable, R2LibraryTable } from "./catalog-table";
 
 type QueuedProduct = { key: string; label: string; url: string };
 type ConnectionState = "checking" | "connected" | "error";
+type ErpStatus = {
+  configured: boolean;
+  available: boolean;
+  printDescriptionField: string | null;
+  message?: string;
+};
 
 const MAX_FILE_MB = 20;
 const OUTFIT_TYPES = [
@@ -118,6 +145,12 @@ function customToProfile(item: CustomModelRecord): ModelProfile {
   };
 }
 
+const PRODUCT_KIND_LABEL: Record<CatalogProductKind, string> = {
+  saree: "Saree",
+  fabric: "Fabric",
+  "other-textile": "Other textile",
+};
+
 function ItemStatus({ item }: { item: BulkItem }) {
   if (item.status === "completed") {
     return (
@@ -134,11 +167,25 @@ function ItemStatus({ item }: { item: BulkItem }) {
       </span>
     );
   }
+  if (item.status === "analyzed") {
+    return <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-label="Analyzed" />;
+  }
+  if (item.status === "needs_review") {
+    return (
+      <AlertCircle
+        className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+        aria-label="Needs review"
+      />
+    );
+  }
   if (item.status === "failed") {
     return <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" aria-label="Failed" />;
   }
   if (item.status === "processing") {
     return <Spinner className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />;
+  }
+  if (item.status === "skipped") {
+    return <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--muted-2)]" aria-label="Skipped" />;
   }
   return <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--muted-2)]" aria-label="Queued" />;
 }
@@ -193,6 +240,38 @@ export function BulkCatalog({
   const [refreshing, setRefreshing] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
 
+  // Mandatory R2 folder selection before any catalog automation starts.
+  const [folderModalOpen, setFolderModalOpen] = useState(true);
+  const [folderStep, setFolderStep] = useState<"folders" | "configure">("folders");
+  const [r2Folders, setR2Folders] = useState<CatalogFolderSummary[]>([]);
+  const [r2Configured, setR2Configured] = useState(true);
+  const [foldersMessage, setFoldersMessage] = useState("");
+  const [foldersLoading, setFoldersLoading] = useState(true);
+  const [foldersError, setFoldersError] = useState("");
+  const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
+  const [previewFolder, setPreviewFolder] = useState<CatalogFolderSummary | null>(null);
+  const [automationName, setAutomationName] = useState("R2 catalog automation");
+  const [automationPresentation, setAutomationPresentation] =
+    useState<CatalogPresentation>("auto");
+  const [automationProductLimit, setAutomationProductLimit] = useState<CatalogProductLimit>(10);
+  const [automationQuality, setAutomationQuality] = useState<"low" | "medium" | "high">("medium");
+  const [automationMode, setAutomationMode] = useState<CatalogProcessingMode>("analyze_only");
+  const [skipGenerated, setSkipGenerated] = useState(true);
+  const [maxBudgetUsd, setMaxBudgetUsd] = useState("5");
+  const [startingAutomation, setStartingAutomation] = useState(false);
+  const [automationError, setAutomationError] = useState("");
+  const [erpStatus, setErpStatus] = useState<ErpStatus | null>(null);
+  const [allowMissingErpFallback, setAllowMissingErpFallback] = useState(false);
+  const [syncingErp, setSyncingErp] = useState(false);
+  // Manual description entry for products flagged by ERP review.
+  const [descriptionTarget, setDescriptionTarget] = useState<{
+    jobId: string;
+    item: BulkItem;
+  } | null>(null);
+  const [descriptionText, setDescriptionText] = useState("");
+  const [descriptionError, setDescriptionError] = useState("");
+  const [savingDescription, setSavingDescription] = useState(false);
+
   const [provider, setProvider] = useState<AiProvider>(defaultProvider);
   const [serverImageModel, setServerImageModel] = useState(model);
   const [serverGeminiModel, setServerGeminiModel] = useState(geminiModel);
@@ -215,6 +294,108 @@ export function BulkCatalog({
   const qualityOption = QUALITY_OPTIONS.find((item) => item.id === quality) ?? QUALITY_OPTIONS[1];
   const active = jobs.some((job) => isBulkJobActive(job.status));
   const activeModel = provider === "gemini" ? serverGeminiModel : serverImageModel;
+  const erpUnavailable = erpStatus ? !erpStatus.available : false;
+
+  const selectedSummaries = useMemo(
+    () => r2Folders.filter((folder) => selectedFolders.includes(folder.folder)),
+    [r2Folders, selectedFolders],
+  );
+  const selectedImageCount = selectedSummaries.reduce((sum, folder) => sum + folder.totalImages, 0);
+  const selectedProductCount = selectedSummaries.reduce(
+    (sum, folder) => sum + folder.productCount,
+    0,
+  );
+  const skippedByHistory = useMemo(() => {
+    let count = 0;
+    for (const folder of selectedSummaries) {
+      for (const product of folder.products) {
+        if (shouldSkipProduct(product.status, skipGenerated, automationMode)) count += 1;
+      }
+    }
+    return count;
+  }, [selectedSummaries, skipGenerated, automationMode]);
+  const eligibleCount = selectedProductCount - skippedByHistory;
+  const plannedCount =
+    automationProductLimit === "all"
+      ? eligibleCount
+      : Math.min(automationProductLimit, eligibleCount);
+  const automationPerImageUsd = useMemo(
+    () =>
+      estimateGenerationCost({
+        model: activeModel,
+        quality: automationQuality,
+        size: ASPECT_OPTIONS[0].size,
+        promptChars: 2400,
+        inputImageCount: 2,
+        outputCount: 1,
+        usdToInr: settings.usdToInr,
+      }).breakdown.totalUsd,
+    [activeModel, automationQuality, settings.usdToInr],
+  );
+
+  const fetchFolderList = useCallback(async () => {
+    const response = await fetch("/api/bulk/folders", { cache: "no-store" });
+    const data = (await response.json()) as {
+      r2Configured?: boolean;
+      folders?: CatalogFolderSummary[];
+      erp?: ErpStatus;
+      message?: string;
+      error?: string;
+    };
+    if (!response.ok) {
+      throw new Error(data.error ?? "The Cloudflare R2 folders could not be loaded.");
+    }
+    return data;
+  }, []);
+
+  const loadFolders = useCallback(async () => {
+    setFoldersLoading(true);
+    setFoldersError("");
+    try {
+      const data = await fetchFolderList();
+      setR2Configured(data.r2Configured !== false);
+      setFoldersMessage(data.message ?? "");
+      setErpStatus(data.erp ?? null);
+      const list = data.folders ?? [];
+      setR2Folders(list);
+      setSelectedFolders((previous) =>
+        previous.filter((name) => list.some((folder) => folder.folder === name)),
+      );
+    } catch (error) {
+      setFoldersError(
+        error instanceof Error ? error.message : "The Cloudflare R2 folders could not be loaded.",
+      );
+    } finally {
+      setFoldersLoading(false);
+    }
+  }, [fetchFolderList]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const data = await fetchFolderList();
+        if (cancelled) return;
+        setR2Configured(data.r2Configured !== false);
+        setFoldersMessage(data.message ?? "");
+        const list = data.folders ?? [];
+        setR2Folders(list);
+        setSelectedFolders((previous) =>
+          previous.filter((name) => list.some((folder) => folder.folder === name)),
+        );
+      } catch (error) {
+        if (cancelled) return;
+        setFoldersError(
+          error instanceof Error ? error.message : "The Cloudflare R2 folders could not be loaded.",
+        );
+      } finally {
+        if (!cancelled) setFoldersLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchFolderList]);
 
   const promptSettings: GenerationSettings = useMemo(
     () => ({
@@ -432,6 +613,43 @@ export function BulkCatalog({
     }
   }
 
+  async function syncErp() {
+    if (syncingErp) return;
+    setSyncingErp(true);
+    setActionError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/bulk/erp-sync", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = (await response.json()) as {
+        synced?: number;
+        changed?: number;
+        matched?: number;
+        notFound?: number;
+        missingPrintDescription?: number;
+        conflicts?: number;
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(data.error ?? "The ERP product details could not be synced.");
+      }
+      setNotice(
+        `ERP product details synced for ${data.synced ?? 0} product${data.synced === 1 ? "" : "s"}: ${data.matched ?? 0} matched, ${data.notFound ?? 0} not found, ${data.missingPrintDescription ?? 0} missing print description, ${data.conflicts ?? 0} conflicts${data.changed ? `, ${data.changed} changed since generation` : ""}. Existing generated images were not regenerated.`,
+      );
+      await refresh();
+      await loadFolders();
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : "The ERP product details could not be synced.",
+      );
+    } finally {
+      setSyncingErp(false);
+    }
+  }
+
   async function createJob() {
     if (creating) return;
     if (!queueReady) {
@@ -501,6 +719,146 @@ export function BulkCatalog({
     }
   }
 
+  function toggleFolder(folder: string) {
+    setSelectedFolders((previous) =>
+      previous.includes(folder) ? previous.filter((name) => name !== folder) : [...previous, folder],
+    );
+  }
+
+  async function startAutomation() {
+    if (startingAutomation) return;
+    if (!queueReady) {
+      setAutomationError("Connect Redis first. Set REDIS_URL and start the worker with npm run worker.");
+      return;
+    }
+    if (!r2Configured) {
+      setAutomationError("Cloudflare R2 is not configured on the server.");
+      return;
+    }
+    if (erpUnavailable) {
+      setAutomationError(
+        erpStatus?.message ??
+          "The Woven Essence ERP database is unavailable. ERP-dependent processing is paused until the connection is restored.",
+      );
+      return;
+    }
+    if (selectedFolders.length === 0) {
+      setAutomationError("Select at least one Cloudflare R2 folder to process.");
+      return;
+    }
+    if (plannedCount === 0) {
+      setAutomationError(
+        skipGenerated
+          ? "No products are left to process in the selected folders. Everything was already processed or the folders contain no product images."
+          : "No product images were found in the selected folders.",
+      );
+      return;
+    }
+    const budget = Number(maxBudgetUsd);
+    if (automationMode === "analyze_generate" && (!Number.isFinite(budget) || budget <= 0)) {
+      setAutomationError("Enter a maximum generation budget greater than 0.");
+      return;
+    }
+    if (automationMode === "analyze_generate") {
+      const estimatedTotal = automationPerImageUsd * plannedCount;
+      const confirmed = window.confirm(
+        `Start paid catalog generation for up to ${plannedCount} product(s)?\n\nEstimated cost: ${formatUsd(estimatedTotal)}\nMaximum generation budget: ${formatUsd(budget)}\n${allowMissingErpFallback ? "AI-only fallback classification is enabled for products with missing ERP data.\n" : ""}\nOnly the selected R2 folders (${selectedFolders.join(", ")}) will be processed. Original R2 images are never changed.`,
+      );
+      if (!confirmed) return;
+    }
+    setStartingAutomation(true);
+    setAutomationError("");
+    setNotice("");
+    try {
+      const response = await fetch("/api/bulk/automation", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          requestId: newRequestId(),
+          provider,
+          name: automationName.trim() || "R2 catalog automation",
+          folders: selectedFolders,
+          presentation: automationPresentation,
+          productLimit: automationProductLimit,
+          quality: automationQuality,
+          processingMode: automationMode,
+          skipGenerated,
+          allowMissingErpFallback,
+          maxBudgetUsd: Number.isFinite(budget) ? budget : 0,
+        }),
+      });
+      const data = (await response.json()) as { job?: BulkJobRecord; error?: string };
+      if (!response.ok || !data.job) {
+        setAutomationError(data.error ?? "The automation job could not be created.");
+        return;
+      }
+      const created = data.job;
+      setJobs((previous) => [created, ...previous.filter((job) => job.id !== created.id)]);
+      setNotice(
+        automationMode === "analyze_generate"
+          ? `Queued ${created.totalItems} product${created.totalItems === 1 ? "" : "s"} from ${selectedFolders.join(", ")}. The worker analyzes, generates and checks each product in folder-wise output folders.`
+          : `Queued ${created.totalItems} product${created.totalItems === 1 ? "" : "s"} from ${selectedFolders.join(", ")} for analysis only. No paid image generation will run.`,
+      );
+      setFolderModalOpen(false);
+      setFolderStep("folders");
+      setSelectedFolders([]);
+      setPreviewFolder(null);
+      void loadFolders();
+    } catch {
+      setAutomationError(
+        "The server connection failed. Check the server log before you try again, so you do not pay twice.",
+      );
+    } finally {
+      setStartingAutomation(false);
+    }
+  }
+
+  function openDescriptionEditor(job: BulkJobRecord, item: BulkItem) {
+    setDescriptionTarget({ jobId: job.id, item });
+    setDescriptionText(item.manualDescription ?? "");
+    setDescriptionError("");
+  }
+
+  async function saveDescription() {
+    if (!descriptionTarget || savingDescription) return;
+    setSavingDescription(true);
+    setDescriptionError("");
+    try {
+      const response = await fetch(`/api/bulk/${descriptionTarget.jobId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          itemId: descriptionTarget.item.id,
+          manualDescription: descriptionText.trim(),
+        }),
+      });
+      const data = (await response.json()) as { job?: BulkJobRecord; error?: string };
+      if (!response.ok || !data.job) {
+        throw new Error(data.error ?? "The product description could not be saved.");
+      }
+      const updated = data.job;
+      setJobs((previous) => previous.map((job) => (job.id === updated.id ? updated : job)));
+      const label = descriptionTarget.item.label;
+      const trimmed = descriptionText.trim();
+      const savedItem = updated.items.find((entry) => entry.id === descriptionTarget.item.id);
+      setDescriptionTarget(null);
+      setNotice(
+        trimmed
+          ? savedItem?.status === "needs_review"
+            ? `Manual description saved for ${label}. Run the automation again for this folder to generate this product.`
+            : `Manual description saved for ${label}.`
+          : `Manual description cleared for ${label}.`,
+      );
+      void loadFolders();
+    } catch (error) {
+      setDescriptionError(
+        error instanceof Error ? error.message : "The product description could not be saved.",
+      );
+    } finally {
+      setSavingDescription(false);
+    }
+  }
+
   return (
     <div>
       <PageHeader
@@ -509,9 +867,41 @@ export function BulkCatalog({
         description="Add product photos, choose one look for all of them, and let the background worker generate the catalog one product at a time. When products are ready, download all images as one ZIP file."
         actions={
           <>
+            <Button
+              size="sm"
+              variant="default"
+              onClick={() => {
+                setFolderModalOpen(true);
+                setFolderStep("folders");
+                void loadFolders();
+              }}
+              className="gap-1.5"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              R2 folders
+            </Button>
             <Badge variant={queueReady ? "success" : "warning"}>
               {queueReady ? "Queue connected" : "Queue not set up"}
             </Badge>
+            <Badge
+              variant={erpStatus ? (erpStatus.available ? "success" : "danger") : "default"}
+            >
+              {erpStatus
+                ? erpStatus.available
+                  ? `ERP connected${erpStatus.printDescriptionField ? ` · ${erpStatus.printDescriptionField}` : ""}`
+                  : "ERP unavailable"
+                : "ERP not checked"}
+            </Badge>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void syncErp()}
+              disabled={syncingErp}
+              className="gap-1.5"
+            >
+              {syncingErp ? <Spinner className="h-3 w-3" /> : <Database className="h-3.5 w-3.5" />}
+              Sync ERP Product Details
+            </Button>
             <Button
               size="sm"
               variant="outline"
@@ -540,6 +930,23 @@ export function BulkCatalog({
                 to <code className="rounded bg-[var(--surface-2)] px-1 py-0.5 text-[11px]">.env</code>,
                 restart the app, then start the worker in a second terminal with{" "}
                 <code className="rounded bg-[var(--surface-2)] px-1 py-0.5 text-[11px]">npm run worker</code>.
+              </p>
+            </div>
+          </div>
+        </Card>
+      ) : null}
+
+      {erpUnavailable ? (
+        <Card className="mb-5 border-red-500/40 bg-red-500/5 p-4">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger)]" />
+            <div className="text-xs leading-relaxed text-[var(--muted)]">
+              <p className="text-sm font-medium text-[var(--ink)]">
+                Woven Essence ERP database unavailable.
+              </p>
+              <p className="mt-1">
+                {erpStatus?.message ??
+                  "The Woven Essence ERP database could not be reached. ERP-dependent processing is paused until the connection is restored before any paid generation runs."}
               </p>
             </div>
           </div>
@@ -1029,8 +1436,22 @@ export function BulkCatalog({
         ) : (
           <div className="space-y-4">
             {jobs.map((job) => {
-              const finished = job.completedItems + job.failedItems;
+              const finished =
+                job.completedItems +
+                job.failedItems +
+                (job.skippedItems ?? 0) +
+                (job.needsReviewItems ?? 0);
               const percent = job.totalItems > 0 ? Math.round((finished / job.totalItems) * 100) : 0;
+              const presentationLabel = job.automation
+                ? (CATALOG_PRESENTATION_OPTIONS.find(
+                    (option) => option.id === job.automation?.presentation,
+                  )?.label ?? job.automation.presentation)
+                : "";
+              const modeLabel = job.automation
+                ? (CATALOG_PROCESSING_MODE_OPTIONS.find(
+                    (option) => option.id === job.automation?.processingMode,
+                  )?.label ?? job.automation.processingMode)
+                : "";
               return (
                 <Card key={job.id} className="overflow-hidden">
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
@@ -1047,8 +1468,17 @@ export function BulkCatalog({
                         {job.settings.qualityLabel} quality · {job.settings.count} image
                         {job.settings.count === 1 ? "" : "s"} per product · {formatDateTime(job.createdAt)}
                       </p>
+                      {job.automation ? (
+                        <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted)]">
+                          R2 folders: {job.automation.folders.join(", ")} · {presentationLabel} ·{" "}
+                          {modeLabel} · {job.automation.totalSourceImages} source image
+                          {job.automation.totalSourceImages === 1 ? "" : "s"} · budget{" "}
+                          {formatUsd(job.automation.maxBudgetUsd)}
+                          {job.automation.allowMissingErpFallback ? " · ERP fallback approved" : ""}
+                        </p>
+                      ) : null}
                     </div>
-                    {job.completedItems > 0 ? (
+                    {job.items.some((item) => item.status === "completed" && item.generationId) ? (
                       <a
                         href={`/api/bulk/${job.id}/zip`}
                         download
@@ -1064,7 +1494,12 @@ export function BulkCatalog({
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
                       <span>
                         {job.completedItems} of {job.totalItems} product
-                        {job.totalItems === 1 ? "" : "s"} ready
+                        {job.totalItems === 1 ? "" : "s"}{" "}
+                        {job.automation?.processingMode === "analyze_only" ? "analyzed" : "ready"}
+                        {(job.skippedItems ?? 0) > 0 ? ` · ${job.skippedItems} skipped` : ""}
+                        {(job.needsReviewItems ?? 0) > 0
+                          ? ` · ${job.needsReviewItems} needs review`
+                          : ""}
                         {job.failedItems > 0 ? ` · ${job.failedItems} failed` : ""}
                       </span>
                       <span>
@@ -1094,6 +1529,11 @@ export function BulkCatalog({
                       </p>
                     ) : null}
 
+                    {job.automation ? (
+                      <div className="mt-3">
+                        <AutomationItemsTable job={job} onEditDescription={openDescriptionEditor} />
+                      </div>
+                    ) : (
                     <div className="mt-3 grid gap-1.5 sm:grid-cols-2">
                       {job.items.map((item) => (
                         <div
@@ -1113,9 +1553,25 @@ export function BulkCatalog({
                               <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-[var(--danger)]">
                                 {item.error}
                               </p>
+                            ) : item.status === "processing" && item.stage ? (
+                              <p className="mt-0.5 truncate text-[10px] leading-snug text-[var(--accent-strong)]">
+                                {item.stage}…
+                              </p>
                             ) : (
-                              <p className="mt-0.5 text-[10px] capitalize text-[var(--muted-2)]">
-                                {item.status}
+                              <p className="mt-0.5 truncate text-[10px] capitalize text-[var(--muted-2)]">
+                                {[
+                                  item.sourceFolder,
+                                  item.productKind ? PRODUCT_KIND_LABEL[item.productKind] : null,
+                                  item.selectedTemplateName,
+                                  item.fidelityCheck?.checked
+                                    ? item.fidelityCheck.passed
+                                      ? "Fidelity passed"
+                                      : "Fidelity issue"
+                                    : null,
+                                  item.status,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
                               </p>
                             )}
                           </div>
@@ -1123,6 +1579,7 @@ export function BulkCatalog({
                         </div>
                       ))}
                     </div>
+                    )}
                   </div>
                 </Card>
               );
@@ -1130,6 +1587,593 @@ export function BulkCatalog({
           </div>
         )}
       </section>
+
+      <Dialog
+        open={folderModalOpen}
+        onClose={() => setFolderModalOpen(false)}
+        title={
+          folderStep === "folders"
+            ? "Which Cloudflare R2 folder do you want to process?"
+            : "Configure catalog automation"
+        }
+        description={
+          folderStep === "folders"
+            ? "Folders are read live from the images/ prefix of your Cloudflare R2 bucket. Nothing is analyzed or generated until you confirm."
+            : "Only the selected R2 folders are processed. Source images are never modified or deleted."
+        }
+        size="xl"
+        footer={
+          folderStep === "folders" ? (
+            <>
+              <Button size="sm" variant="outline" onClick={() => setFolderModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setAutomationError("");
+                  setFolderStep("configure");
+                }}
+                disabled={foldersLoading || selectedFolders.length === 0 || erpUnavailable}
+                className="gap-1.5"
+              >
+                Continue
+                <ChevronRight className="h-3.5 w-3.5" />
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setFolderStep("folders")}
+                disabled={startingAutomation}
+                className="gap-1.5"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Back
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => void startAutomation()}
+                disabled={
+                  startingAutomation ||
+                  selectedFolders.length === 0 ||
+                  plannedCount === 0 ||
+                  !queueReady ||
+                  erpUnavailable
+                }
+                className="gap-1.5"
+              >
+                {startingAutomation ? (
+                  <Spinner className="h-3.5 w-3.5" />
+                ) : automationMode === "analyze_generate" ? (
+                  <Play className="h-3.5 w-3.5" />
+                ) : (
+                  <Check className="h-3.5 w-3.5" />
+                )}
+                {startingAutomation
+                  ? "Starting…"
+                  : automationMode === "analyze_generate"
+                    ? `Generate ${plannedCount} product${plannedCount === 1 ? "" : "s"}`
+                    : `Analyze ${plannedCount} product${plannedCount === 1 ? "" : "s"}`}
+              </Button>
+            </>
+          )
+        }
+      >
+        {folderStep === "folders" ? (
+          <div className="space-y-4">
+            {!queueReady ? (
+              <div className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                Connect Redis first. Set REDIS_URL and start the worker with npm run worker before
+                starting an automation.
+              </div>
+            ) : null}
+            {erpUnavailable ? (
+              <div className="flex items-start gap-2 rounded-xl bg-[var(--danger)]/10 px-4 py-3 text-xs leading-relaxed text-[var(--danger)]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  {erpStatus?.message ??
+                    "The Woven Essence ERP database is unavailable. ERP-dependent processing is paused until the connection is restored."}{" "}
+                  Folder processing stays paused while the ERP lookup cannot run.
+                </span>
+              </div>
+            ) : erpStatus?.available ? (
+              <p className="rounded-xl bg-[var(--surface-2)] px-4 py-2.5 text-[10px] leading-relaxed text-[var(--muted)]">
+                Woven Essence ERP connected (read-only). Barcode numbers are matched against{" "}
+                <code className="rounded bg-[var(--surface)] px-1">
+                  grooretailerp1.barcodeLabel
+                </code>
+                {erpStatus.printDescriptionField ? (
+                  <>
+                    {" "}
+                    · Print Description field:{" "}
+                    <code className="rounded bg-[var(--surface)] px-1">
+                      {erpStatus.printDescriptionField}
+                    </code>
+                  </>
+                ) : null}
+                .
+              </p>
+            ) : null}
+            {foldersLoading ? (
+              <div className="flex items-center gap-2 rounded-xl bg-[var(--surface-2)] px-4 py-6 text-xs text-[var(--muted)]">
+                <Spinner className="h-4 w-4 text-[var(--accent)]" />
+                Loading folders from Cloudflare R2 (images/)…
+              </div>
+            ) : foldersError ? (
+              <div className="flex items-start justify-between gap-3 rounded-xl bg-[var(--danger)]/10 px-4 py-3 text-xs text-[var(--danger)]">
+                <span className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  {foldersError}
+                </span>
+                <Button size="sm" variant="outline" onClick={() => void loadFolders()}>
+                  Retry
+                </Button>
+              </div>
+            ) : !r2Configured ? (
+              <div className="rounded-xl bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+                {foldersMessage ||
+                  "Cloudflare R2 is not configured on the server. Set the R2 bucket credentials and public URL, then restart the app and worker."}
+              </div>
+            ) : r2Folders.length === 0 ? (
+              <p className="rounded-xl bg-[var(--surface-2)] px-4 py-6 text-center text-xs leading-relaxed text-[var(--muted-2)]">
+                No folders with images were found under the images/ prefix of the Cloudflare R2
+                bucket.
+              </p>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] text-[var(--muted)]">
+                    {selectedFolders.length} folder{selectedFolders.length === 1 ? "" : "s"}{" "}
+                    selected · {selectedImageCount} image{selectedImageCount === 1 ? "" : "s"} ·{" "}
+                    {selectedProductCount} product{selectedProductCount === 1 ? "" : "s"}
+                    {selectedFolders.length === 0 ? " · nothing is selected by default" : ""}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2.5 text-[10px]"
+                      onClick={() => setSelectedFolders(r2Folders.map((folder) => folder.folder))}
+                    >
+                      Select All
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2.5 text-[10px]"
+                      onClick={() => setSelectedFolders([])}
+                    >
+                      Deselect All
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2.5 text-[10px]"
+                      onClick={() => void loadFolders()}
+                      disabled={foldersLoading}
+                    >
+                      Refresh
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {r2Folders.map((folder) => {
+                    const selected = selectedFolders.includes(folder.folder);
+                    return (
+                      <div
+                        key={folder.folder}
+                        className={cn(
+                          "rounded-2xl border p-3 transition",
+                          selected
+                            ? "border-[var(--accent)] bg-[var(--accent-soft)]/40"
+                            : "border-[var(--border)]",
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              onChange={() => toggleFolder(folder.folder)}
+                              className="mt-1 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                            />
+                            <span className="min-w-0">
+                              <span className="flex items-center gap-1.5 text-sm font-semibold text-[var(--ink)]">
+                                <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+                                {folder.folder}
+                              </span>
+                              <span className="mt-1 block text-[10px] leading-relaxed text-[var(--muted)]">
+                                {folder.totalImages} image{folder.totalImages === 1 ? "" : "s"} ·{" "}
+                                {folder.productCount} identified product
+                                {folder.productCount === 1 ? "" : "s"}
+                              </span>
+                            </span>
+                          </label>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 shrink-0 gap-1 px-2 text-[10px]"
+                            onClick={() =>
+                              setPreviewFolder((current) =>
+                                current?.folder === folder.folder ? null : folder,
+                              )
+                            }
+                          >
+                            <Eye className="h-3 w-3" />
+                            {previewFolder?.folder === folder.folder ? "Hide" : "Preview"}
+                          </Button>
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-1.5 pl-6">
+                          <Badge variant="success">Generated {folder.generatedCount}</Badge>
+                          <Badge variant="accent">Analyzed {folder.analyzedCount}</Badge>
+                          <Badge variant="default">Pending {folder.pendingCount}</Badge>
+                          <Badge variant={folder.failedCount > 0 ? "danger" : "default"}>
+                            Failed {folder.failedCount}
+                          </Badge>
+                          {(folder.needsReviewCount ?? 0) > 0 ? (
+                            <Badge variant="warning">
+                              Needs review {folder.needsReviewCount}
+                            </Badge>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {previewFolder ? (
+                  <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]/40 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[var(--ink)]">
+                        Source images · {previewFolder.folder} ({previewFolder.totalImages} images,{" "}
+                        {previewFolder.productCount} products)
+                      </p>
+                      <button
+                        type="button"
+                        aria-label="Close preview"
+                        onClick={() => setPreviewFolder(null)}
+                        className="rounded-md p-1 text-[var(--muted-2)] hover:bg-[var(--surface-2)]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <R2LibraryTable
+                      folder={previewFolder}
+                      className="mt-2 max-h-72 overflow-auto rounded-xl border border-[var(--border)]"
+                    />
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]/50 p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--muted)]">
+                Selected R2 folders
+              </p>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {selectedFolders.map((name) => (
+                  <Badge key={name} variant="accent">
+                    {name}
+                  </Badge>
+                ))}
+              </div>
+              <p className="mt-2 text-[10px] leading-relaxed text-[var(--muted)]">
+                {selectedImageCount} source image{selectedImageCount === 1 ? "" : "s"} across{" "}
+                {selectedProductCount} identified product{selectedProductCount === 1 ? "" : "s"}.{" "}
+                {plannedCount} product{plannedCount === 1 ? "" : "s"} will be processed with the
+                current settings
+                {skippedByHistory > 0 ? ` (${skippedByHistory} skipped from history)` : ""}.
+              </p>
+            </div>
+
+            {!queueReady ? (
+              <div className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                Connect Redis first. Set REDIS_URL and start the worker with npm run worker.
+              </div>
+            ) : null}
+            {erpUnavailable ? (
+              <div className="flex items-start gap-2 rounded-xl bg-[var(--danger)]/10 px-4 py-3 text-xs leading-relaxed text-[var(--danger)]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  {erpStatus?.message ??
+                    "The Woven Essence ERP database is unavailable. ERP-dependent processing is paused until the connection is restored."}
+                </span>
+              </div>
+            ) : null}
+            {automationError ? (
+              <div className="flex items-start gap-2 rounded-xl bg-[var(--danger)]/10 px-4 py-3 text-xs leading-relaxed text-[var(--danger)]">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                {automationError}
+              </div>
+            ) : null}
+
+            <Field label="Job name">
+              <Input
+                value={automationName}
+                maxLength={100}
+                onChange={(event) => setAutomationName(event.target.value)}
+                placeholder="R2 catalog automation"
+              />
+            </Field>
+
+            <div>
+              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
+                Presentation
+              </p>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {CATALOG_PRESENTATION_OPTIONS.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={automationPresentation === option.id}
+                    onClick={() => setAutomationPresentation(option.id)}
+                    className={cn(
+                      "rounded-xl border px-3 py-2 text-left transition",
+                      automationPresentation === option.id
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)]/40"
+                        : "border-[var(--border)] hover:border-[var(--border-strong)]",
+                    )}
+                  >
+                    <span className="block text-[11px] font-semibold text-[var(--ink)]">
+                      {option.label}
+                    </span>
+                    <span className="mt-0.5 block text-[10px] leading-relaxed text-[var(--muted-2)]">
+                      {option.description}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
+                Processing mode
+              </p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {CATALOG_PROCESSING_MODE_OPTIONS.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={automationMode === option.id}
+                    onClick={() => setAutomationMode(option.id)}
+                    className={cn(
+                      "rounded-xl border px-3 py-2 text-left transition",
+                      automationMode === option.id
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)]/40"
+                        : "border-[var(--border)] hover:border-[var(--border-strong)]",
+                    )}
+                  >
+                    <span className="block text-[11px] font-semibold text-[var(--ink)]">
+                      {option.label}
+                    </span>
+                    <span className="mt-0.5 block text-[10px] leading-relaxed text-[var(--muted-2)]">
+                      {option.description}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Product limit">
+                <Select
+                  value={String(automationProductLimit)}
+                  onChange={(event) =>
+                    setAutomationProductLimit(
+                      event.target.value === "all"
+                        ? "all"
+                        : (Number(event.target.value) as CatalogProductLimit),
+                    )
+                  }
+                >
+                  {CATALOG_PRODUCT_LIMITS.map((limit) => (
+                    <option key={String(limit)} value={String(limit)}>
+                      {limit === "all" ? "All Products" : limit}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Image quality">
+                <Select
+                  value={automationQuality}
+                  onChange={(event) =>
+                    setAutomationQuality(event.target.value as "low" | "medium" | "high")
+                  }
+                >
+                  {CATALOG_QUALITY_OPTIONS.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field
+                label="Maximum generation budget (USD)"
+                hint="Paid generation stops once this budget is reached."
+              >
+                <Input
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  value={maxBudgetUsd}
+                  disabled={automationMode === "analyze_only"}
+                  onChange={(event) => setMaxBudgetUsd(event.target.value)}
+                />
+              </Field>
+            </div>
+
+            <label className="flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/40 p-3">
+              <input
+                type="checkbox"
+                checked={skipGenerated}
+                onChange={(event) => setSkipGenerated(event.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+              />
+              <span>
+                <span className="block text-[11px] font-medium text-[var(--ink)]">
+                  Skip previously generated products
+                </span>
+                <span className="mt-0.5 block text-[10px] leading-relaxed text-[var(--muted-2)]">
+                  Enabled by default. Products already generated in the selected folders are not
+                  processed again.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/40 p-3">
+              <input
+                type="checkbox"
+                checked={allowMissingErpFallback}
+                onChange={(event) => setAllowMissingErpFallback(event.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+              />
+              <span>
+                <span className="block text-[11px] font-medium text-[var(--ink)]">
+                  Allow AI-only classification when ERP data is missing
+                </span>
+                <span className="mt-0.5 block text-[10px] leading-relaxed text-[var(--muted-2)]">
+                  Off by default. Products whose barcode has no ERP record (ERP_RECORD_NOT_FOUND) or
+                  no Print Description (PRINT_DESCRIPTION_MISSING) are flagged for manual review and
+                  no paid generation runs. Enable this only to explicitly approve fallback
+                  processing with the available ERP metadata and image analysis. Conflicting ERP
+                  records always require manual review.
+                </span>
+              </span>
+            </label>
+
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]/50 p-3 text-[10px] leading-relaxed text-[var(--muted)]">
+              {automationMode === "analyze_generate" ? (
+                <>
+                  <p>
+                    <span className="font-medium text-[var(--ink)]">Estimated cost:</span>{" "}
+                    {formatUsd(automationPerImageUsd)} per product × {plannedCount} ={" "}
+                    {formatUsd(automationPerImageUsd * plannedCount)}. Generation stops at the{" "}
+                    {formatUsd(Number.isFinite(Number(maxBudgetUsd)) ? Number(maxBudgetUsd) : 0)}{" "}
+                    budget. Daily and monthly spending limits still apply.
+                  </p>
+                  <p className="mt-1.5">
+                    The worker analyzes each product, picks an existing template, builds its prompt,
+                    generates the catalog image, checks product fidelity and saves output under
+                    outputs/&lt;folder&gt;/.
+                  </p>
+                </>
+              ) : (
+                <p>
+                  Analyze Only identifies products, reads their attributes, picks an existing template
+                  and builds each product-specific prompt. No paid image generation runs.
+                </p>
+              )}
+              <p className="mt-1.5">
+                Every product barcode is looked up in the read-only Woven Essence ERP{" "}
+                <code className="rounded bg-[var(--surface)] px-1">barcodeLabel</code> collection.
+                The ERP Print Description drives product classification and the prompt; products
+                with missing or conflicting ERP data are flagged for review instead of generated.
+              </p>
+              <p className="mt-1.5">
+                Original Cloudflare R2 images are always read-only and are never overwritten or
+                deleted.
+              </p>
+            </div>
+          </div>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={Boolean(descriptionTarget)}
+        onClose={() => {
+          if (!savingDescription) setDescriptionTarget(null);
+        }}
+        title="Manual product description"
+        description="Enter the product description when the ERP record is missing or its Print Description is empty. It is stored in WeaveVision only and never written to the ERP database."
+        size="md"
+        footer={
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setDescriptionTarget(null)}
+              disabled={savingDescription}
+            >
+              Cancel
+            </Button>
+            <Button size="sm" onClick={() => void saveDescription()} disabled={savingDescription}>
+              {savingDescription ? (
+                <Spinner className="h-3.5 w-3.5" />
+              ) : (
+                <Check className="h-3.5 w-3.5" />
+              )}
+              Save description
+            </Button>
+          </>
+        }
+      >
+        {descriptionTarget ? (
+          <div className="space-y-3">
+            <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-2)]/50 p-3 text-[11px] leading-relaxed text-[var(--muted)]">
+              <p>
+                <span className="font-medium text-[var(--ink)]">
+                  {descriptionTarget.item.label}
+                </span>
+                {descriptionTarget.item.barcode ? (
+                  <>
+                    {" "}
+                    · Barcode{" "}
+                    <span className="font-mono">{descriptionTarget.item.barcode}</span>
+                  </>
+                ) : null}
+              </p>
+              {descriptionTarget.item.erp?.itemCode ? (
+                <p className="mt-0.5">ERP item code: {descriptionTarget.item.erp.itemCode}</p>
+              ) : null}
+              {descriptionTarget.item.erpMatchStatus ? (
+                <p className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <Badge
+                    variant={ERP_MATCH_BADGE_VARIANT[descriptionTarget.item.erpMatchStatus]}
+                  >
+                    {ERP_MATCH_STATUS_LABELS[descriptionTarget.item.erpMatchStatus]}
+                  </Badge>
+                  {descriptionTarget.item.erpMatchCode ? (
+                    <span className="font-mono text-[10px] text-[var(--muted-2)]">
+                      {descriptionTarget.item.erpMatchCode}
+                    </span>
+                  ) : null}
+                </p>
+              ) : null}
+              {descriptionTarget.item.reviewReason ? (
+                <p className="mt-1.5 text-amber-700 dark:text-amber-300">
+                  {descriptionTarget.item.reviewReason}
+                </p>
+              ) : null}
+            </div>
+            <Field
+              label="Product description"
+              hint="Example: BANARASI SILK SAREE, COTTON FABRIC, EMBROIDERED DUPATTA. Leave empty to clear a previously saved manual description."
+            >
+              <Textarea
+                value={descriptionText}
+                maxLength={300}
+                onChange={(event) => setDescriptionText(event.target.value)}
+                className="min-h-[70px] text-xs"
+                placeholder="Describe the exact product for catalog generation"
+              />
+            </Field>
+            {descriptionError ? (
+              <p className="flex items-start gap-1.5 rounded-lg bg-[var(--danger)]/10 px-3 py-2 text-[11px] text-[var(--danger)]">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                {descriptionError}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </Dialog>
 
       <Dialog
         open={promptOpen}

@@ -30,7 +30,13 @@ export function firstIssue(error: { issues?: { message?: string }[] } | undefine
 export function logServerError(context: string, error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
   let safe = message;
-  for (const key of [process.env.OPENAI_API_KEY, process.env.GEMINI_API_KEY]) {
+  for (const key of [
+    process.env.OPENAI_API_KEY,
+    process.env.GEMINI_API_KEY,
+    process.env.ERP_MONGODB,
+    process.env.MONGODB_URI,
+    process.env.REDIS_URL,
+  ]) {
     if (key?.trim()) safe = safe.split(key).join("[redacted]");
   }
   console.error(`[woven] ${context}: ${safe}`);

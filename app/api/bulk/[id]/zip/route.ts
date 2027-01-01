@@ -1,5 +1,6 @@
 import { errorResponse, logServerError, requireApiUser } from "@/lib/api";
 import { slugifyFileName } from "@/lib/bulk";
+import { sanitizeFolderSegment } from "@/lib/catalog-automation";
 import { downloadImageSource } from "@/lib/storage";
 import { getBulkJob, getGeneration } from "@/lib/store";
 import { createZipStream, type ZipEntry } from "@/lib/zip";
@@ -38,27 +39,43 @@ export async function GET(_request: Request, { params }: RouteContext) {
     "",
     "AI-generated images. A human must check every image against the real product before publishing.",
     "",
-    "Products:",
   ];
+  if (job.automation) {
+    manifest.push(
+      `Source: Cloudflare R2 (${job.automation.folders.join(", ")})`,
+      `Presentation: ${job.automation.presentation}`,
+      `Processing mode: ${job.automation.processingMode}`,
+      `Maximum generation budget: ${job.automation.maxBudgetUsd.toFixed(2)} USD`,
+      "Generated images are stored folder-wise under outputs/<folder>/. Source R2 images are unchanged.",
+      "",
+    );
+  }
+  manifest.push("Products:");
 
   try {
     for (const item of job.items) {
       const number = String(item.index + 1).padStart(2, "0");
       const base = `${number}-${slugifyFileName(item.label, `product-${number}`)}`;
+      const folderPrefix = item.sourceFolder ? `${sanitizeFolderSegment(item.sourceFolder)}/` : "";
       if (item.status !== "completed" || !item.generationId) {
         manifest.push(
-          `${number}. ${item.label}: ${item.status.toUpperCase()}${item.error ? ` - ${item.error}` : ""}`,
+          `${folderPrefix}${number}. ${item.label}: ${item.status.toUpperCase()}${item.error ? ` - ${item.error}` : ""}`,
         );
         continue;
       }
       const generation = await getGeneration(item.generationId, job.userId);
       if (!generation || generation.status !== "completed" || generation.generatedImageUrls.length === 0) {
-        manifest.push(`${number}. ${item.label}: generated image is not available`);
+        manifest.push(`${folderPrefix}${number}. ${item.label}: generated image is not available`);
         continue;
       }
-      manifest.push(`${number}. ${item.label}: ${generation.generatedImageUrls.length} image(s)`);
+      const fidelity = item.fidelityCheck?.checked
+        ? ` · fidelity ${item.fidelityCheck.passed ? "passed" : "flagged"}`
+        : "";
+      manifest.push(
+        `${folderPrefix}${number}. ${item.label}: ${generation.generatedImageUrls.length} image(s)${fidelity}`,
+      );
       generation.generatedImageUrls.forEach((url, imageIndex) => {
-        files.push({ name: `${base}-${imageIndex + 1}.jpg`, url });
+        files.push({ name: `${folderPrefix}${base}-${imageIndex + 1}.jpg`, url });
       });
     }
   } catch (error) {

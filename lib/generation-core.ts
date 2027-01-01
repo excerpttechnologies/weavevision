@@ -71,7 +71,7 @@ function fail(
 function logError(context: string, error: unknown): void {
   const message = error instanceof Error ? error.message : String(error);
   let safe = message;
-  for (const key of [process.env.OPENAI_API_KEY, process.env.GEMINI_API_KEY]) {
+  for (const key of [process.env.OPENAI_API_KEY, process.env.GEMINI_API_KEY, process.env.ERP_MONGODB]) {
     if (key?.trim()) safe = safe.split(key).join("[redacted]");
   }
   console.error(`[woven] ${context}: ${safe}`);
@@ -86,7 +86,9 @@ function logError(context: string, error: unknown): void {
 export async function executeGeneration(
   userId: string,
   body: GenerateInput,
+  options: { outputPrefix?: string } = {},
 ): Promise<ExecuteGenerationResult> {
+  const outputPrefix = options.outputPrefix?.trim() || "generated";
   const existing = await findGenerationByRequestId(body.requestId, userId);
   if (existing) return { ok: true, generation: existing, duplicate: true };
 
@@ -221,6 +223,7 @@ export async function executeGeneration(
     productImageCount: productSources.length,
     outfitType: body.outfitType,
     subject,
+    erp: body.erpContext,
   });
 
   const estimate = estimateGenerationCost({
@@ -275,6 +278,7 @@ export async function executeGeneration(
     templateId: template.id,
     prompt,
     attributes: body.attributes ?? {},
+    erpContext: body.erpContext,
     settings: generationSettings,
     model,
     usage: {},
@@ -332,7 +336,7 @@ export async function executeGeneration(
       const extension = geminiResult.mimeType === "image/jpeg" ? "jpg" : "png";
       const contentType = geminiResult.mimeType;
       const stored = await Promise.all(
-        geminiResult.images.map((buffer) => saveImage(buffer, extension, contentType, "generated")),
+        geminiResult.images.map((buffer) => saveImage(buffer, extension, contentType, outputPrefix)),
       );
       const geminiActual = tokensToUsd(
         geminiResult.usage ?? {},
@@ -404,7 +408,7 @@ export async function executeGeneration(
     });
 
     const stored = await Promise.all(
-      result.images.map((buffer) => saveImage(buffer, "jpg", "image/jpeg", "generated")),
+      result.images.map((buffer) => saveImage(buffer, "jpg", "image/jpeg", outputPrefix)),
     );
 
     const hasUsage = Boolean(

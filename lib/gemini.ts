@@ -157,6 +157,7 @@ const ANALYSIS_SCHEMA = {
 export async function analyzeProductWithGemini(
   imageDataUrls: string[],
   categoryHint?: string,
+  erpDescription?: string,
 ): Promise<{ attributes: ProductAttributes; usage?: TokenUsage; model: string }> {
   const client = getGeminiClient();
   const model = geminiVisionModel();
@@ -179,6 +180,9 @@ export async function analyzeProductWithGemini(
     "Look at the supplied garment or fabric photograph and describe only what is clearly visible in the image.",
     "Do not guess fabric composition. Use an empty string when a field is not visible.",
     categoryHint ? `The user says the category is: ${categoryHint}.` : "",
+    erpDescription
+      ? `The ERP record describes this product as: "${erpDescription}". Use that only to understand the intended product type; describe only what is visibly present in the photographs. If the visible product clearly differs (for example colour or fibre), report the visible attributes accurately.`
+      : "",
     "Return concise attribute values: colours as plain colour names (e.g. 'deep purple', 'gold'), designs as short phrases, no marketing language.",
     "If a part (like pallu or blouse) is not visible in the image, return an empty string for those fields.",
   ]

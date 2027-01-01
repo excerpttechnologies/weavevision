@@ -5,6 +5,7 @@ import { findDefaultTemplateId, seedTemplateRecords } from "./templates";
 import type {
   AppSettings,
   BulkJobRecord,
+  CatalogProductRecord,
   CustomModelRecord,
   GenerationRecord,
   TemplateRecord,
@@ -236,6 +237,28 @@ export async function findBulkJobByRequestId(
 }
 
 export async function saveBulkJob(record: BulkJobRecord): Promise<BulkJobRecord> {
+  await putDoc(record as unknown as StudioDoc);
+  return record;
+}
+
+export function catalogProductId(userId: string, folder: string, productKey: string): string {
+  return `catalog-product:${userId}:${folder}:${productKey}`;
+}
+
+export async function getCatalogProduct(id: string): Promise<CatalogProductRecord | null> {
+  const doc = await getDoc(id);
+  if (!doc || doc.kind !== "catalog-product") return null;
+  return doc as unknown as CatalogProductRecord;
+}
+
+export async function listCatalogProducts(userId: string): Promise<CatalogProductRecord[]> {
+  const docs = await listDocs("catalog-product");
+  return (docs as unknown as CatalogProductRecord[]).filter((doc) => doc.userId === userId);
+}
+
+export async function saveCatalogProduct(
+  record: CatalogProductRecord,
+): Promise<CatalogProductRecord> {
   await putDoc(record as unknown as StudioDoc);
   return record;
 }
