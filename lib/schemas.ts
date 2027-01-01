@@ -118,6 +118,7 @@ export const bulkCreateSchema = z.object({
   requestId: z.string().min(8).max(120),
   provider: z.enum(["openai", "gemini"]).optional(),
   name: z.string().min(2).max(100),
+  uploadMode: z.enum(["auto", "manual"]).optional(),
   templateId: z.string().min(1).max(160),
   category: z.string().min(1).max(40),
   subjectId: z.string().min(1).max(120),
@@ -140,6 +141,7 @@ export const bulkAutomationCreateSchema = z.object({
   requestId: z.string().min(8).max(120),
   provider: z.enum(["openai", "gemini"]).optional(),
   name: z.string().min(2).max(100),
+  uploadMode: z.enum(["auto", "manual"]).optional(),
   folders: z.array(z.string().min(1).max(120)).min(1).max(100),
   presentation: z.enum(["auto", "saree-draping", "fabric-photography"]),
   productLimit: z.union([z.literal("all"), z.number().int().min(1).max(5000)]),
@@ -160,4 +162,37 @@ export const bulkManualDescriptionSchema = z.object({
 
 export const erpSyncSchema = z.object({
   folders: z.array(z.string().min(1).max(120)).max(100).optional(),
+});
+
+/** STOP / RESUME / CANCEL BATCH / upload-mode controls for a running bulk job. */
+export const bulkJobControlSchema = z.object({
+  action: z.enum(["stop", "resume", "cancel", "upload_mode"]),
+  mode: z.enum(["after_current", "immediate"]).optional(),
+  confirm: z.boolean().optional().default(false),
+  deleteCompleted: z.boolean().optional().default(false),
+  uploadMode: z.enum(["auto", "manual"]).optional(),
+});
+
+export const bulkRejectionReasonValues = [
+  "incorrect_fabric_type",
+  "wrong_colour",
+  "incorrect_texture",
+  "design_or_motif_changed",
+  "incorrect_saree_draping",
+  "poor_image_quality",
+  "other",
+] as const;
+
+/** APPROVE / REJECT / REGENERATE / REMOVE FROM CLOUDFLARE for one generated image. */
+export const bulkJobReviewSchema = z.object({
+  action: z.enum(["approve", "reject", "regenerate", "remove_upload"]),
+  itemId: z.string().min(1).max(160),
+  versionId: z.string().max(160).optional(),
+  reason: z.enum(bulkRejectionReasonValues).optional(),
+  note: z.string().max(500).optional(),
+});
+
+/** Manual upload of approved images only. */
+export const bulkJobUploadSchema = z.object({
+  itemIds: z.array(z.string().min(1).max(160)).max(5000).optional(),
 });

@@ -236,6 +236,8 @@ export async function POST(request: Request) {
       requestId: body.requestId,
       name: body.name.trim(),
       status: "queued",
+      uploadMode: body.uploadMode ?? "manual",
+      control: {},
       templateId: template.id,
       templateName: template.name,
       settings: generationSettings,

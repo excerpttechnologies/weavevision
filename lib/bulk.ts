@@ -7,6 +7,15 @@ export function bulkRequestId(jobId: string, itemId: string): string {
   return `bulk:${jobId}:${itemId}`;
 }
 
+/** Each regeneration attempt gets its own generation identity so the previous output is preserved. */
+export function bulkRegenerationRequestId(
+  jobId: string,
+  itemId: string,
+  attempt: number,
+): string {
+  return `bulk:${jobId}:${itemId}:regen:${attempt}`;
+}
+
 /**
  * Deterministic generation identity for R2 catalog automation. It includes the
  * product, R2 folder, ERP metadata fingerprint and the generation configuration
@@ -80,7 +89,17 @@ export function bulkJobStatusLabel(status: BulkJobStatus): string {
     case "queued":
       return "Queued";
     case "processing":
-      return "Processing";
+      return "Running";
+    case "pause_requested":
+      return "Pause requested";
+    case "paused":
+      return "Paused";
+    case "resuming":
+      return "Resuming";
+    case "cancelling":
+      return "Cancelling";
+    case "cancelled":
+      return "Cancelled";
     case "completed":
       return "Completed";
     case "completed_with_errors":
@@ -91,5 +110,11 @@ export function bulkJobStatusLabel(status: BulkJobStatus): string {
 }
 
 export function isBulkJobActive(status: BulkJobStatus): boolean {
-  return status === "queued" || status === "processing";
+  return (
+    status === "queued" ||
+    status === "processing" ||
+    status === "pause_requested" ||
+    status === "resuming" ||
+    status === "cancelling"
+  );
 }

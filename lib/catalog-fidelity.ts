@@ -2,7 +2,7 @@ import sharp from "sharp";
 import { analyzeProductWithGemini } from "./gemini";
 import { analyzeProduct } from "./openai";
 import { calculateVisionCost } from "./pricing";
-import type { AiProvider, FidelityCheck, ProductAttributes } from "./types";
+import type { AiProvider, CatalogProductKind, FidelityCheck, ProductAttributes } from "./types";
 
 type ImageSource = {
   buffer: Buffer;
@@ -116,6 +116,199 @@ function compareAttributes(
   return { matched, compared, issues, criticalFailure };
 }
 
+const ATTRIBUTE_KEYS: (keyof ProductAttributes)[] = [
+  "category",
+  "primaryColor",
+  "secondaryColor",
+  "borderColor",
+  "borderDesign",
+  "palluColor",
+  "palluDesign",
+  "motifs",
+  "patternType",
+  "fabricTexture",
+  "decorativeDetails",
+];
+
+/** Ordinary fabrics that must never be turned into a tissue-like metallic fabric. */
+const ORDINARY_FABRICS = [
+  "cotton",
+  "silk",
+  "chiffon",
+  "georgette",
+  "linen",
+  "rayon",
+  "viscose",
+  "crepe",
+  "chanderi",
+  "muslin",
+  "khadi",
+  "organza",
+  "net",
+  "velvet",
+  "wool",
+  "jacquard",
+  "banarasi",
+  "kanjivaram",
+  "tussar",
+];
+
+const METALLIC_TISSUE_TERMS = ["tissue", "metallic", "foil", "lame", "glitter"];
+
+const ZARI_EMBROIDERY_TERMS = [
+  "zari",
+  "zari work",
+  "embroidery",
+  "embroidered",
+  "thread work",
+  "sequin",
+  "mirror work",
+  "gotapatti",
+  "gota",
+];
+
+const SAREE_DESIGN_FIELDS: { key: keyof ProductAttributes; label: string }[] = [
+  { key: "borderColor", label: "Border colour" },
+  { key: "borderDesign", label: "Border design" },
+  { key: "palluColor", label: "Pallu colour" },
+  { key: "palluDesign", label: "Pallu design" },
+  { key: "motifs", label: "Motifs" },
+  { key: "decorativeDetails", label: "Zari and embroidery details" },
+];
+
+function attributeBlob(attributes: ProductAttributes, extra?: string): string {
+  const parts: string[] = [];
+  for (const key of ATTRIBUTE_KEYS) {
+    const value = attributes[key];
+    if (typeof value === "string" && value.trim()) parts.push(value.trim().toLowerCase());
+  }
+  if (extra?.trim()) parts.push(extra.trim().toLowerCase());
+  return parts.join(" ");
+}
+
+function foundTerms(blob: string, terms: string[]): string[] {
+  return terms.filter((term) => blob.includes(term));
+}
+
+/**
+ * Category-specific review criteria (fabrics and sarees). Pure and deterministic
+ * so the same rules power the automatic check and the review tests.
+ */
+export function evaluateCategoryFidelity(input: {
+  productKind?: CatalogProductKind;
+  category?: string;
+  fabricType?: string;
+  expected: ProductAttributes;
+  observed: ProductAttributes;
+}): { issues: string[]; critical: boolean } {
+  const issues: string[] = [];
+  let critical = false;
+  const category = (input.category ?? input.expected.category ?? "").toLowerCase();
+  const kind: CatalogProductKind =
+    input.productKind ??
+    (category.includes("saree")
+      ? "saree"
+      : category.includes("fabric")
+        ? "fabric"
+        : "other-textile");
+
+  const expectedBlob = attributeBlob(input.expected, input.fabricType);
+  const observedBlob = attributeBlob(input.observed);
+
+  if (kind === "fabric" || kind === "other-textile") {
+    const expectedFabrics = foundTerms(expectedBlob, ORDINARY_FABRICS);
+    const observedFabrics = foundTerms(observedBlob, ORDINARY_FABRICS);
+    const expectedMetallic = foundTerms(expectedBlob, METALLIC_TISSUE_TERMS);
+    const observedMetallic = foundTerms(observedBlob, METALLIC_TISSUE_TERMS);
+
+    // Fabric type must not silently change (e.g. cotton described as silk).
+    if (expectedFabrics.length > 0 && observedFabrics.length > 0) {
+      const overlap = expectedFabrics.some((term) => observedFabrics.includes(term));
+      if (!overlap) {
+        issues.push(
+          `Actual fabric type differs: expected ${expectedFabrics.join("/")}, generated looks like ${observedFabrics.join("/")}.`,
+        );
+        critical = true;
+      }
+    }
+
+    // Ordinary cotton/silk/chiffon/georgette must never become tissue-like metallic.
+    if (
+      expectedFabrics.length > 0 &&
+      expectedMetallic.length === 0 &&
+      observedMetallic.length > 0
+    ) {
+      issues.push(
+        `The fabric appears to have been converted into a tissue-like metallic finish (${observedMetallic.join("/")}) instead of the original ${expectedFabrics.join("/")}.`,
+      );
+      critical = true;
+    }
+
+    // Shine or matte finish.
+    const expectedMatte = /\bmatte\b|\bno shine\b|\bnon[ -]?shiny\b/.test(expectedBlob);
+    const observedShiny = /\bshiny\b|\bglossy\b|\bgloss\b|\blustrous metallic\b/.test(observedBlob);
+    if (expectedMatte && observedShiny && !/\bshiny\b|\bglossy\b/.test(expectedBlob)) {
+      issues.push("The finish changed from matte to shiny/glossy.");
+      critical = true;
+    }
+
+    // Transparency.
+    const expectedSheer = /\bsheer\b|\btransparent\b|\bsemi[ -]?sheer\b/.test(expectedBlob);
+    const expectedOpaque = /\bopaque\b/.test(expectedBlob);
+    const observedSheer = /\bsheer\b|\btransparent\b/.test(observedBlob);
+    const observedOpaque = /\bopaque\b/.test(observedBlob);
+    if (expectedOpaque && observedSheer && !expectedSheer) {
+      issues.push("The fabric became transparent/sheer instead of opaque.");
+      critical = true;
+    }
+    if (expectedSheer && observedOpaque && !expectedOpaque) {
+      issues.push("The fabric became opaque instead of sheer/transparent.");
+      critical = true;
+    }
+
+    // Natural folds.
+    const observedStiff = /\bstiff\b|\brigid\b|\bcardboard\b|\bhard folds\b/.test(observedBlob);
+    const expectedStiff = /\bstiff\b|\brigid\b/.test(expectedBlob);
+    if (observedStiff && !expectedStiff) {
+      issues.push("The fabric lost its natural folds and looks stiff.");
+    }
+  }
+
+  if (kind === "saree") {
+    // Design identity: border, pallu, motifs, zari/embroidery must stay intact.
+    for (const field of SAREE_DESIGN_FIELDS) {
+      const expectedValue = String(input.expected[field.key] ?? "").trim();
+      if (!expectedValue) continue;
+      const observedValue = String(input.observed[field.key] ?? "").trim();
+      if (!observedValue || !valuesMatch(expectedValue, observedValue)) {
+        issues.push(
+          observedValue
+            ? `${field.label} was altered: expected "${expectedValue}", generated "${observedValue}".`
+            : `${field.label} is missing in the generated image (expected "${expectedValue}").`,
+        );
+        critical = true;
+      }
+    }
+
+    const expectedZari = foundTerms(expectedBlob, ZARI_EMBROIDERY_TERMS);
+    const observedZari = foundTerms(observedBlob, ZARI_EMBROIDERY_TERMS);
+    if (expectedZari.length > 0 && observedZari.length === 0) {
+      issues.push(
+        `The original zari/embroidery details (${expectedZari.join("/")}) are missing from the generated saree.`,
+      );
+      critical = true;
+    }
+    if (expectedZari.length === 0 && observedZari.length > 0) {
+      issues.push(
+        `The generated saree introduces new zari/embroidery (${observedZari.join("/")}) that is not in the original.`,
+      );
+      critical = true;
+    }
+  }
+
+  return { issues, critical };
+}
+
 /**
  * Product fidelity and quality check for one generated catalog image.
  * It verifies the output can be decoded at catalog resolution, then uses the
@@ -127,6 +320,8 @@ export async function checkProductFidelity(input: {
   provider: AiProvider;
   generatedImage: ImageSource;
   expected: ProductAttributes;
+  productKind?: CatalogProductKind;
+  fabricType?: string;
 }): Promise<FidelityCheck> {
   const decodeIssues = await qualityIssues(input.generatedImage.buffer);
   if (decodeIssues.length > 0) {
@@ -164,6 +359,17 @@ export async function checkProductFidelity(input: {
     input.expected,
     observed,
   );
+  const categoryCheck = evaluateCategoryFidelity({
+    productKind: input.productKind,
+    category: input.expected.category,
+    fabricType: input.fabricType,
+    expected: input.expected,
+    observed,
+  });
+  for (const issue of categoryCheck.issues) {
+    if (!issues.includes(issue)) issues.push(issue);
+  }
+  const hasCriticalFailure = criticalFailure || categoryCheck.critical;
 
   const costUsd = usage
     ? calculateVisionCost(
@@ -172,7 +378,7 @@ export async function checkProductFidelity(input: {
       )
     : 0;
 
-  if (compared === 0) {
+  if (compared === 0 && categoryCheck.issues.length === 0) {
     return {
       checked: true,
       passed: true,
@@ -182,8 +388,8 @@ export async function checkProductFidelity(input: {
     };
   }
 
-  const score = matched / compared;
-  const passed = !criticalFailure && score >= 0.5;
+  const score = compared > 0 ? matched / compared : 1;
+  const passed = !hasCriticalFailure && score >= 0.5;
 
   return {
     checked: true,

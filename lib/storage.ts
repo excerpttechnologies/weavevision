@@ -274,3 +274,59 @@ export async function deleteImageByUrl(url: string | undefined | null): Promise<
     }
   }
 }
+
+/**
+ * Writes an object under an explicit key (used for approved catalog images).
+ * Uses Cloudflare R2 when configured, otherwise the local uploads folder.
+ */
+export async function putR2Object(
+  key: string,
+  buffer: Buffer,
+  contentType = contentTypeForKey(key),
+): Promise<StoredImage> {
+  const cleanKey = key.replace(/^\/+/, "");
+  const config = r2Config();
+  if (config) {
+    const { client } = await r2Client();
+    const { PutObjectCommand } = await import("@aws-sdk/client-s3");
+    await client.send(
+      new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: cleanKey,
+        Body: buffer,
+        ContentType: contentType,
+        CacheControl: "public, max-age=31536000, immutable",
+      }),
+    );
+    return { key: cleanKey, url: `${config.publicBase}/${cleanKey}` };
+  }
+  const filePath = path.join(UPLOAD_DIR, path.normalize(cleanKey));
+  const relative = path.relative(UPLOAD_DIR, filePath);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new Error("Invalid file path.");
+  }
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, buffer);
+  return { key: cleanKey, url: `/api/files/${cleanKey}` };
+}
+
+/** Explicitly deletes one object by key (manual removal of an approved upload). */
+export async function deleteR2Key(key: string): Promise<void> {
+  const cleanKey = key.replace(/^\/+/, "");
+  const config = r2Config();
+  if (config) {
+    const { client } = await r2Client();
+    const { DeleteObjectCommand } = await import("@aws-sdk/client-s3");
+    await client.send(new DeleteObjectCommand({ Bucket: config.bucket, Key: cleanKey }));
+    return;
+  }
+  try {
+    const filePath = path.join(UPLOAD_DIR, path.normalize(cleanKey));
+    const relative = path.relative(UPLOAD_DIR, filePath);
+    if (!relative.startsWith("..") && !path.isAbsolute(relative)) {
+      await fs.unlink(filePath);
+    }
+  } catch {
+    // Deleting a missing local object is not an error for an explicit removal.
+  }
+}

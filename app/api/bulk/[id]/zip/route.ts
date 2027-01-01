@@ -1,8 +1,13 @@
 import { errorResponse, logServerError, requireApiUser } from "@/lib/api";
 import { slugifyFileName } from "@/lib/bulk";
-import { sanitizeFolderSegment } from "@/lib/catalog-automation";
+import {
+  approvedFolderSegment,
+  approvedImageFileName,
+  approvedImageUrls,
+  rejectionReasonLabel,
+} from "@/lib/catalog-review";
 import { downloadImageSource } from "@/lib/storage";
-import { getBulkJob, getGeneration } from "@/lib/store";
+import { getBulkJob } from "@/lib/store";
 import { createZipStream, type ZipEntry } from "@/lib/zip";
 
 export const runtime = "nodejs";
@@ -10,6 +15,12 @@ export const maxDuration = 300;
 
 type RouteContext = { params: Promise<{ id: string }> };
 
+/**
+ * Approved-only catalog export. Only products marked APPROVED are included in
+ * the ZIP; rejected and unreviewed images are listed in manifest.txt but their
+ * files are not exported. Approved files keep the barcode naming rules:
+ * FABRICS 4A1765_1.JPG · SAREES 5A2081_1.JPG, 5A2081_2.JPG, ...
+ */
 export async function GET(_request: Request, { params }: RouteContext) {
   const auth = await requireApiUser();
   if (auth.response) return auth.response;
@@ -37,6 +48,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
     `Pose: ${job.settings.poseName ?? job.input.poseId}`,
     `Quality: ${job.settings.qualityLabel} · ${job.settings.aspectRatio} · ${job.settings.count} image(s) per product`,
     "",
+    "APPROVED images only. Rejected and unreviewed images are excluded from this export.",
     "AI-generated images. A human must check every image against the real product before publishing.",
     "",
   ];
@@ -55,27 +67,27 @@ export async function GET(_request: Request, { params }: RouteContext) {
   try {
     for (const item of job.items) {
       const number = String(item.index + 1).padStart(2, "0");
-      const base = `${number}-${slugifyFileName(item.label, `product-${number}`)}`;
-      const folderPrefix = item.sourceFolder ? `${sanitizeFolderSegment(item.sourceFolder)}/` : "";
-      if (item.status !== "completed" || !item.generationId) {
-        manifest.push(
-          `${folderPrefix}${number}. ${item.label}: ${item.status.toUpperCase()}${item.error ? ` - ${item.error}` : ""}`,
-        );
+      const folderPrefix = item.sourceFolder ? `${approvedFolderSegment(item.sourceFolder)}/` : "";
+      const barcode = item.barcode?.trim() || `product-${item.index + 1}`;
+      const urls = approvedImageUrls(item);
+
+      if (item.reviewStatus !== "approved" || urls.length === 0) {
+        const statusLabel =
+          item.reviewStatus === "rejected"
+            ? `REJECTED${item.rejectionReason ? ` (${rejectionReasonLabel(item.rejectionReason)})` : ""}${item.rejectionNote ? ` - ${item.rejectionNote}` : ""}`
+            : item.status === "completed"
+              ? "PENDING REVIEW (excluded from export)"
+              : `${item.status.toUpperCase()}${item.error ? ` - ${item.error}` : ""}`;
+        manifest.push(`${folderPrefix}${number}. ${barcode} (${item.label}): ${statusLabel}`);
         continue;
       }
-      const generation = await getGeneration(item.generationId, job.userId);
-      if (!generation || generation.status !== "completed" || generation.generatedImageUrls.length === 0) {
-        manifest.push(`${folderPrefix}${number}. ${item.label}: generated image is not available`);
-        continue;
-      }
+
       const fidelity = item.fidelityCheck?.checked
         ? ` · fidelity ${item.fidelityCheck.passed ? "passed" : "flagged"}`
         : "";
-      manifest.push(
-        `${folderPrefix}${number}. ${item.label}: ${generation.generatedImageUrls.length} image(s)${fidelity}`,
-      );
-      generation.generatedImageUrls.forEach((url, imageIndex) => {
-        files.push({ name: `${folderPrefix}${base}-${imageIndex + 1}.jpg`, url });
+      manifest.push(`${folderPrefix}${number}. ${barcode} (${item.label}): APPROVED · ${urls.length} image(s)${fidelity}`);
+      urls.forEach((url, imageIndex) => {
+        files.push({ name: `${folderPrefix}${approvedImageFileName(item, imageIndex)}`, url });
       });
     }
   } catch (error) {
@@ -85,7 +97,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
 
   if (files.length === 0) {
     return errorResponse(
-      "No completed images are ready to download yet. Wait for at least one product to finish.",
+      "No approved images are ready to download yet. Approve at least one generated image first.",
       409,
       { code: "zip_empty" },
     );
@@ -103,7 +115,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
     }
   }
 
-  const filename = `weavevision-catalog-${slugifyFileName(job.name, "catalog")}-${job.id.slice(-8)}.zip`;
+  const filename = `weavevision-approved-${slugifyFileName(job.name, "catalog")}-${job.id.slice(-8)}.zip`;
   const stream = createZipStream(entries);
 
   return new Response(stream, {

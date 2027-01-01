@@ -223,6 +223,29 @@ export type FidelityCheck = {
   costUsd?: number;
 };
 
+export type BulkItemReviewStatus = "pending" | "approved" | "rejected";
+export type BulkItemUploadState = "not_uploaded" | "uploaded" | "removed";
+
+/** One generated output for a product. Versions are never overwritten. */
+export type BulkGenerationVersion = {
+  id: string;
+  version: number;
+  generationId: string;
+  imageUrls: string[];
+  createdAt: string;
+  status: "completed" | "superseded" | "failed";
+  source: "initial" | "regenerate";
+  reason?: string;
+  note?: string;
+  templateName?: string;
+  requestId?: string;
+  fidelityCheck?: FidelityCheck;
+  /** True when the output completed during an immediate pause and needs review. */
+  quarantined?: boolean;
+  quarantineReason?: string;
+  error?: string;
+};
+
 export type BulkItem = {
   id: string;
   index: number;
@@ -268,14 +291,67 @@ export type BulkItem = {
   generatedImageUrl?: string;
   /** Folder-wise output key prefix, e.g. outputs/6A. */
   outputPrefix?: string;
+  /** Internal generation history for this product (original sources are never stored here). */
+  versions?: BulkGenerationVersion[];
+  activeVersionId?: string;
+  reviewStatus?: BulkItemReviewStatus;
+  rejectionReason?: string;
+  rejectionNote?: string;
+  rejectedAt?: string;
+  approvedVersionId?: string;
+  approvedImageUrl?: string;
+  approvedImageUrls?: string[];
+  approvedAt?: string;
+  uploadState?: BulkItemUploadState;
+  uploadedUrl?: string;
+  uploadedUrls?: string[];
+  uploadedKey?: string;
+  uploadedKeys?: string[];
+  uploadedAt?: string;
+  uploadFlagged?: boolean;
+  uploadFlagReason?: string;
+  uploadRemovedAt?: string;
+  regenerateRequested?: boolean;
+  regenerateReason?: string;
+  regenerateRequestedAt?: string;
+  retryCount?: number;
+  lastRegenerationError?: string;
 };
 
 export type BulkJobStatus =
   | "queued"
   | "processing"
+  | "pause_requested"
+  | "paused"
+  | "resuming"
+  | "cancelling"
+  | "cancelled"
   | "completed"
   | "completed_with_errors"
   | "failed";
+
+export type BulkStopMode = "after_current" | "immediate";
+export type BulkUploadMode = "auto" | "manual";
+
+export type BulkJobControl = {
+  stopMode?: BulkStopMode;
+  stopRequested?: boolean;
+  stopRequestedAt?: string;
+  cancelRequested?: boolean;
+  cancelRequestedAt?: string;
+  deleteCompletedOnCancel?: boolean;
+  pausedAt?: string;
+  pausedReason?: string;
+  resumedAt?: string;
+  cancelledAt?: string;
+};
+
+/** Ownership lease so two workers never process the same product. */
+export type BulkJobLease = {
+  owner: string;
+  heartbeatAt: string;
+  expiresAt: string;
+};
 
 export type BulkJobInput = {
   provider: AiProvider;
@@ -334,6 +410,9 @@ export type BulkJobRecord = {
   usdToInr: number;
   error?: string;
   automation?: BulkAutomationConfig;
+  control?: BulkJobControl;
+  uploadMode?: BulkUploadMode;
+  lease?: BulkJobLease;
   createdAt: string;
   updatedAt: string;
   startedAt?: string;

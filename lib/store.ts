@@ -218,6 +218,12 @@ export async function getBulkJob(id: string, userId: string): Promise<BulkJobRec
   return doc as unknown as BulkJobRecord;
 }
 
+/** All bulk jobs across users (worker crash recovery). */
+export async function listAllBulkJobs(): Promise<BulkJobRecord[]> {
+  const docs = await listDocs("bulk-job");
+  return docs as unknown as BulkJobRecord[];
+}
+
 /** Worker-side lookup: the queue job only carries the job id. */
 export async function getBulkJobById(id: string): Promise<BulkJobRecord | null> {
   const doc = await getDoc(id);

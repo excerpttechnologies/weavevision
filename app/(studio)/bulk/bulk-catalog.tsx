@@ -29,6 +29,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { bulkJobStatusLabel, isBulkJobActive } from "@/lib/bulk";
+import { jobCounters } from "@/lib/catalog-review";
 import {
   CATALOG_PRESENTATION_OPTIONS,
   CATALOG_PROCESSING_MODE_OPTIONS,
@@ -73,6 +74,7 @@ import type {
 } from "@/lib/types";
 import { cn, formatDateTime } from "@/lib/utils";
 import { AutomationItemsTable, R2LibraryTable } from "./catalog-table";
+import { JobReviewBoard, type ControlPayload, type ReviewPayload } from "./review-board";
 
 type QueuedProduct = { key: string; label: string; url: string };
 type ConnectionState = "checking" | "connected" | "error";
@@ -101,6 +103,11 @@ const STATUS_VARIANT: Record<
 > = {
   queued: "default",
   processing: "accent",
+  pause_requested: "warning",
+  paused: "warning",
+  resuming: "accent",
+  cancelling: "warning",
+  cancelled: "default",
   completed: "success",
   completed_with_errors: "warning",
   failed: "danger",
@@ -239,6 +246,7 @@ export function BulkCatalog({
   const [queueReady, setQueueReady] = useState(queueConfigured);
   const [refreshing, setRefreshing] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
+  const [busyJobId, setBusyJobId] = useState<string | null>(null);
 
   // Mandatory R2 folder selection before any catalog automation starts.
   const [folderModalOpen, setFolderModalOpen] = useState(true);
@@ -292,7 +300,11 @@ export function BulkCatalog({
   const lightingOption = LIGHTING_OPTIONS.find((item) => item.id === lighting) ?? LIGHTING_OPTIONS[0];
   const aspectOption = ASPECT_OPTIONS.find((item) => item.id === aspect) ?? ASPECT_OPTIONS[0];
   const qualityOption = QUALITY_OPTIONS.find((item) => item.id === quality) ?? QUALITY_OPTIONS[1];
-  const active = jobs.some((job) => isBulkJobActive(job.status));
+  const polling = jobs.some(
+    (job) =>
+      isBulkJobActive(job.status) ||
+      job.items.some((item) => item.status === "processing" || item.regenerateRequested),
+  );
   const activeModel = provider === "gemini" ? serverGeminiModel : serverImageModel;
   const erpUnavailable = erpStatus ? !erpStatus.available : false;
 
@@ -528,7 +540,7 @@ export function BulkCatalog({
   }, [provider, connectionRefresh]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!polling) return;
     let cancelled = false;
     const timer = window.setInterval(async () => {
       try {
@@ -549,7 +561,7 @@ export function BulkCatalog({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [active]);
+  }, [polling]);
 
   async function handleFiles(fileList: File[]) {
     setUploadError("");
@@ -856,6 +868,108 @@ export function BulkCatalog({
       );
     } finally {
       setSavingDescription(false);
+    }
+  }
+
+  function applyUpdatedJob(updated: BulkJobRecord) {
+    setJobs((previous) => previous.map((job) => (job.id === updated.id ? updated : job)));
+  }
+
+  async function handleControl(jobId: string, payload: ControlPayload) {
+    if (busyJobId) return;
+    setBusyJobId(jobId);
+    setActionError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/bulk/${jobId}/control`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await response.json()) as {
+        job?: BulkJobRecord;
+        message?: string;
+        note?: string;
+        error?: string;
+      };
+      if (data.job) applyUpdatedJob(data.job);
+      if (!response.ok) {
+        throw new Error(data.error ?? "The batch control could not be applied.");
+      }
+      const text = [data.message, data.note].filter(Boolean).join(" ");
+      if (text) {
+        setNotice(text);
+      } else if (payload.action === "stop") {
+        setNotice(
+          "Generation has been stopped. Your completed images and remaining queue have been saved. You can review, regenerate or resume whenever you want.",
+        );
+      }
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : "The batch control could not be applied.",
+      );
+    } finally {
+      setBusyJobId(null);
+    }
+  }
+
+  async function handleReview(jobId: string, payload: ReviewPayload) {
+    if (busyJobId) return;
+    setBusyJobId(jobId);
+    setActionError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/bulk/${jobId}/review`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await response.json()) as {
+        job?: BulkJobRecord;
+        message?: string;
+        error?: string;
+      };
+      if (data.job) applyUpdatedJob(data.job);
+      if (!response.ok) {
+        throw new Error(data.error ?? "The review action could not be applied.");
+      }
+      if (data.message) setNotice(data.message);
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : "The review action could not be applied.",
+      );
+    } finally {
+      setBusyJobId(null);
+    }
+  }
+
+  async function handleUpload(jobId: string) {
+    if (busyJobId) return;
+    setBusyJobId(jobId);
+    setActionError("");
+    setNotice("");
+    try {
+      const response = await fetch(`/api/bulk/${jobId}/upload`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = (await response.json()) as {
+        job?: BulkJobRecord;
+        message?: string;
+        error?: string;
+      };
+      if (data.job) applyUpdatedJob(data.job);
+      if (!response.ok) {
+        throw new Error(data.error ?? "The approved images could not be uploaded.");
+      }
+      if (data.message) setNotice(data.message);
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : "The approved images could not be uploaded.",
+      );
+    } finally {
+      setBusyJobId(null);
     }
   }
 
@@ -1418,7 +1532,7 @@ export function BulkCatalog({
             <h2 className="font-display mt-1 text-2xl text-[var(--ink)]">Bulk jobs</h2>
           </div>
           <p className="text-[10px] text-[var(--muted-2)]">
-            {active ? "Updating every few seconds…" : "Every image needs a human review before publishing."}
+            {polling ? "Updating every few seconds…" : "Every image needs a human review before publishing."}
           </p>
         </div>
 
@@ -1436,12 +1550,9 @@ export function BulkCatalog({
         ) : (
           <div className="space-y-4">
             {jobs.map((job) => {
-              const finished =
-                job.completedItems +
-                job.failedItems +
-                (job.skippedItems ?? 0) +
-                (job.needsReviewItems ?? 0);
-              const percent = job.totalItems > 0 ? Math.round((finished / job.totalItems) * 100) : 0;
+              const counters = jobCounters(job);
+              const percent =
+                counters.total > 0 ? Math.round((counters.completed / counters.total) * 100) : 0;
               const presentationLabel = job.automation
                 ? (CATALOG_PRESENTATION_OPTIONS.find(
                     (option) => option.id === job.automation?.presentation,
@@ -1478,14 +1589,14 @@ export function BulkCatalog({
                         </p>
                       ) : null}
                     </div>
-                    {job.items.some((item) => item.status === "completed" && item.generationId) ? (
+                    {counters.approved > 0 ? (
                       <a
                         href={`/api/bulk/${job.id}/zip`}
                         download
                         className={cn(buttonVariants({ size: "sm" }), "h-8 shrink-0 gap-1.5 px-3 text-[11px]")}
                       >
                         <Download className="h-3.5 w-3.5" />
-                        Download ZIP
+                        Download Approved ZIP ({counters.approved})
                       </a>
                     ) : null}
                   </div>
@@ -1528,6 +1639,15 @@ export function BulkCatalog({
                         <code className="rounded bg-[var(--surface-2)] px-1">npm run worker</code>.
                       </p>
                     ) : null}
+
+                    <JobReviewBoard
+                      job={job}
+                      queueReady={queueReady}
+                      busy={busyJobId === job.id}
+                      onControl={handleControl}
+                      onReview={handleReview}
+                      onUpload={handleUpload}
+                    />
 
                     {job.automation ? (
                       <div className="mt-3">

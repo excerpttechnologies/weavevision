@@ -2,7 +2,14 @@ import { Queue, type ConnectionOptions } from "bullmq";
 
 export const BULK_QUEUE_NAME = "woven-bulk-catalog";
 const QUEUE_JOB_NAME = "catalog";
+const REGENERATION_JOB_NAME = "regenerate";
 const ENQUEUE_TIMEOUT_MS = 8_000;
+
+export type BulkQueueJobData = {
+  kind?: "catalog" | "regenerate";
+  jobId: string;
+  itemId?: string;
+};
 
 export function redisUrl(): string {
   return process.env.REDIS_URL?.trim() ?? "";
@@ -71,17 +78,91 @@ export function getBulkQueue(): Queue {
   return globalForQueue.__wovenBulkQueue;
 }
 
-export async function enqueueBulkJob(jobId: string): Promise<void> {
-  const queue = getBulkQueue();
+async function withQueueTimeout<T>(operation: Promise<T>, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
-      queue.add(QUEUE_JOB_NAME, { jobId }, { jobId }),
+    return await Promise.race([
+      operation,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("The queue did not answer in time.")), ENQUEUE_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new Error(message)), ENQUEUE_TIMEOUT_MS);
       }),
     ]);
   } finally {
     if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Adds the catalog queue job for a bulk job. With `force`, any retained
+ * completed/failed queue job with the same id is removed first so RESUME can
+ * schedule the paused batch again. An active queue job is never duplicated:
+ * BullMQ keeps the running job and the worker observes the control flags.
+ */
+export async function enqueueBulkJob(
+  jobId: string,
+  options: { force?: boolean } = {},
+): Promise<void> {
+  const queue = getBulkQueue();
+  if (options.force) {
+    try {
+      await withQueueTimeout(queue.remove(jobId), "The queue did not answer in time.");
+    } catch {
+      // A locked (active) job cannot be removed; the running worker handles it.
+    }
+  }
+  await withQueueTimeout(
+    queue.add(
+      QUEUE_JOB_NAME,
+      { kind: "catalog", jobId } satisfies BulkQueueJobData,
+      {
+        jobId,
+        removeOnComplete: { age: 7 * 24 * 3600, count: 200 },
+        removeOnFail: { age: 7 * 24 * 3600, count: 200 },
+      },
+    ),
+    "The queue did not answer in time.",
+  );
+}
+
+/**
+ * Schedules one product regeneration. Regeneration runs while the batch is
+ * paused or already finished, without disturbing the queue of pending items.
+ */
+export async function enqueueRegenerationJob(
+  jobId: string,
+  itemId: string,
+  options: { attempt?: number; delayMs?: number } = {},
+): Promise<void> {
+  const queue = getBulkQueue();
+  const queueJobId = `regen-${jobId}-${itemId}`.slice(0, 120);
+  try {
+    await withQueueTimeout(queue.remove(queueJobId), "The queue did not answer in time.");
+  } catch {
+    // Active regeneration jobs cannot be removed; the new request is handled inline.
+  }
+  await withQueueTimeout(
+    queue.add(
+      REGENERATION_JOB_NAME,
+      { kind: "regenerate", jobId, itemId } satisfies BulkQueueJobData,
+      {
+        jobId: queueJobId,
+        delay: options.delayMs,
+        attempts: 1,
+        removeOnComplete: { age: 7 * 24 * 3600, count: 500 },
+        removeOnFail: { age: 7 * 24 * 3600, count: 500 },
+      },
+    ),
+    "The queue did not answer in time.",
+  );
+}
+
+/** Removes a waiting queue job (used when a batch is cancelled before it runs). */
+export async function cancelQueuedBulkJob(jobId: string): Promise<boolean> {
+  try {
+    const queue = getBulkQueue();
+    await withQueueTimeout(queue.remove(jobId), "The queue did not answer in time.");
+    return true;
+  } catch {
+    return false;
   }
 }
