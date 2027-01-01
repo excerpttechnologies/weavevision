@@ -184,6 +184,7 @@ export type BulkJobStatus =
   | "failed";
 
 export type BulkJobInput = {
+  provider: AiProvider;
   templateId: string;
   category: string;
   subjectId: string;

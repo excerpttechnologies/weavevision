@@ -13,6 +13,7 @@ export function bulkItemInput(
 ): GenerateInput {
   return {
     requestId: bulkRequestId(job.id, item.id),
+    provider: job.input.provider,
     generationMode: "reference",
     productImages: item.productImages,
     fabricImages: item.fabricImages,

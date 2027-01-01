@@ -1,13 +1,14 @@
 import { loadEnvConfig } from "@next/env";
 
 async function main(): Promise<void> {
-  // The worker is a separate process, so it loads .env.local itself.
+  // The worker is a separate process, so it loads the same env files as the
+  // Next.js app (.env, then .env.local overrides) before importing app code.
   loadEnvConfig(process.cwd());
 
   const { isQueueConfigured } = await import("../lib/queue");
   if (!isQueueConfigured()) {
     console.error(
-      "[woven-worker] REDIS_URL is not set. Add REDIS_URL=redis://localhost:6379 to .env.local and start the worker again.",
+      "[woven-worker] REDIS_URL is not set. Add REDIS_URL=redis://localhost:6379 to .env and start the worker again.",
     );
     process.exit(1);
   }

@@ -34,9 +34,15 @@ import {
   QUALITY_OPTIONS,
   SUBJECTS,
 } from "@/lib/options";
-import { estimateGenerationCost, formatInr, formatUsd } from "@/lib/pricing";
+import {
+  estimateGenerationCost,
+  formatInr,
+  formatUsd,
+  imageModelLabel,
+} from "@/lib/pricing";
 import { buildPrompt, findSubject } from "@/lib/prompt-builder";
 import type {
+  AiProvider,
   AppSettings,
   BulkItem,
   BulkJobRecord,
@@ -48,6 +54,7 @@ import type {
 import { cn, formatDateTime } from "@/lib/utils";
 
 type QueuedProduct = { key: string; label: string; url: string };
+type ConnectionState = "checking" | "connected" | "error";
 
 const MAX_FILE_MB = 20;
 const OUTFIT_TYPES = [
@@ -142,6 +149,8 @@ export function BulkCatalog({
   customModels,
   initialJobs,
   model,
+  geminiModel,
+  defaultProvider,
   queueConfigured,
   maxItems,
 }: {
@@ -150,6 +159,8 @@ export function BulkCatalog({
   customModels: CustomModelRecord[];
   initialJobs: BulkJobRecord[];
   model: string;
+  geminiModel: string;
+  defaultProvider: AiProvider;
   queueConfigured: boolean;
   maxItems: number;
 }) {
@@ -182,6 +193,15 @@ export function BulkCatalog({
   const [refreshing, setRefreshing] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
 
+  const [provider, setProvider] = useState<AiProvider>(defaultProvider);
+  const [serverImageModel, setServerImageModel] = useState(model);
+  const [serverGeminiModel, setServerGeminiModel] = useState(geminiModel);
+  const [connectionState, setConnectionState] = useState<ConnectionState>("checking");
+  const [connectionMessage, setConnectionMessage] = useState(
+    "Checking the server API key and image model.",
+  );
+  const [connectionRefresh, setConnectionRefresh] = useState(0);
+
   const customProfiles = useMemo(() => customModels.map(customToProfile), [customModels]);
   const template = useMemo(
     () => enabledTemplates.find((item) => item.id === templateId) ?? enabledTemplates[0],
@@ -194,6 +214,7 @@ export function BulkCatalog({
   const aspectOption = ASPECT_OPTIONS.find((item) => item.id === aspect) ?? ASPECT_OPTIONS[0];
   const qualityOption = QUALITY_OPTIONS.find((item) => item.id === quality) ?? QUALITY_OPTIONS[1];
   const active = jobs.some((job) => isBulkJobActive(job.status));
+  const activeModel = provider === "gemini" ? serverGeminiModel : serverImageModel;
 
   const promptSettings: GenerationSettings = useMemo(
     () => ({
@@ -250,7 +271,7 @@ export function BulkCatalog({
   const perProductEstimate = useMemo(
     () =>
       estimateGenerationCost({
-        model,
+        model: activeModel,
         quality,
         size: aspectOption.size,
         promptChars: previewPrompt.length,
@@ -260,7 +281,7 @@ export function BulkCatalog({
         usdToInr: settings.usdToInr,
       }),
     [
-      model,
+      activeModel,
       quality,
       aspectOption.size,
       previewPrompt.length,
@@ -271,6 +292,59 @@ export function BulkCatalog({
     ],
   );
   const totalEstimateUsd = perProductEstimate.breakdown.totalUsd * products.length;
+
+  // Load provider model names from the server on first render.
+  useEffect(() => {
+    void fetch("/api/images/generate")
+      .then((r) => r.json())
+      .then(
+        (data: {
+          providers?: { openai?: { model?: string }; gemini?: { model?: string } };
+        }) => {
+          if (data.providers?.openai?.model) setServerImageModel(data.providers.openai.model);
+          if (data.providers?.gemini?.model) setServerGeminiModel(data.providers.gemini.model);
+        },
+      )
+      .catch(() => {
+        // Non-fatal: the props already carry the configured model names.
+      });
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch(`/api/images/status?provider=${provider}`, {
+          cache: "no-store",
+        });
+        const data = (await response.json()) as {
+          status?: string;
+          imageModel?: string;
+          message?: string;
+          error?: string;
+        };
+        if (cancelled) return;
+        if (data.imageModel) {
+          if (provider === "gemini") setServerGeminiModel(data.imageModel);
+          else setServerImageModel(data.imageModel);
+        }
+        if (!response.ok || data.status !== "connected") {
+          throw new Error(data.error ?? "The API connection could not be verified.");
+        }
+        setConnectionState("connected");
+        setConnectionMessage(data.message ?? "The configured image model is reachable.");
+      } catch (error) {
+        if (cancelled) return;
+        setConnectionState("error");
+        setConnectionMessage(
+          error instanceof Error ? error.message : "The API connection could not be verified.",
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [provider, connectionRefresh]);
 
   useEffect(() => {
     if (!active) return;
@@ -381,6 +455,7 @@ export function BulkCatalog({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           requestId: newRequestId(),
+          provider,
           name: jobName.trim() || "Product catalog",
           templateId: template.id,
           category,
@@ -462,7 +537,7 @@ export function BulkCatalog({
                 <code className="rounded bg-[var(--surface-2)] px-1 py-0.5 text-[11px]">
                   REDIS_URL=redis://localhost:6379
                 </code>{" "}
-                to <code className="rounded bg-[var(--surface-2)] px-1 py-0.5 text-[11px]">.env.local</code>,
+                to <code className="rounded bg-[var(--surface-2)] px-1 py-0.5 text-[11px]">.env</code>,
                 restart the app, then start the worker in a second terminal with{" "}
                 <code className="rounded bg-[var(--surface-2)] px-1 py-0.5 text-[11px]">npm run worker</code>.
               </p>
@@ -789,6 +864,80 @@ export function BulkCatalog({
               />
             </Field>
 
+            <div>
+              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
+                AI Image Provider
+              </p>
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-2)] p-1">
+                {(["openai", "gemini"] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    aria-pressed={provider === p}
+                    onClick={() => {
+                      setProvider(p);
+                      setConnectionState("checking");
+                      setConnectionMessage("Checking the server API key and image model.");
+                      setConnectionRefresh((value) => value + 1);
+                    }}
+                    className={cn(
+                      "rounded-lg px-3 py-2 text-center text-[11px] transition",
+                      provider === p
+                        ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-sm"
+                        : "text-[var(--muted)] hover:text-[var(--ink)]",
+                    )}
+                  >
+                    <span className="block font-medium uppercase tracking-wider">
+                      {p === "openai" ? "OpenAI" : "Gemini"}
+                    </span>
+                    <span className="mt-0.5 block truncate text-[9px] font-normal normal-case tracking-normal text-[var(--muted-2)]">
+                      {p === "openai" ? serverImageModel : serverGeminiModel}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <div className="mt-2 flex items-start justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
+                <div className="flex min-w-0 items-start gap-2">
+                  <span
+                    className={cn(
+                      "mt-1 h-2 w-2 shrink-0 rounded-full",
+                      connectionState === "connected"
+                        ? "bg-emerald-500"
+                        : connectionState === "error"
+                          ? "bg-[var(--danger)]"
+                          : "animate-pulse bg-amber-500",
+                    )}
+                  />
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-medium text-[var(--ink)]">
+                      {connectionState === "connected"
+                        ? `${provider === "gemini" ? "Gemini" : "OpenAI"} connected`
+                        : connectionState === "error"
+                          ? `${provider === "gemini" ? "Gemini" : "OpenAI"} connection issue`
+                          : `Checking ${provider === "gemini" ? "Gemini" : "OpenAI"} connection`}
+                    </p>
+                    <p className="mt-0.5 text-[9px] leading-relaxed text-[var(--muted-2)]">
+                      {connectionMessage}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Check API connection"
+                  title="Check API connection"
+                  disabled={connectionState === "checking"}
+                  onClick={() => {
+                    setConnectionState("checking");
+                    setConnectionMessage("Checking the server API key and image model.");
+                    setConnectionRefresh((value) => value + 1);
+                  }}
+                  className="shrink-0 rounded-md p-1 text-[var(--muted)] hover:bg-[var(--surface-2)] disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
             <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]/50 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -804,8 +953,9 @@ export function BulkCatalog({
                   <p className="mt-1 text-[10px] leading-relaxed text-[var(--muted-2)]">
                     {formatUsd(perProductEstimate.breakdown.totalUsd)} per product × {products.length}{" "}
                     product{products.length === 1 ? "" : "s"} · {count} image{count === 1 ? "" : "s"}{" "}
-                    per product · {qualityOption.label} quality · {aspectOption.label}. This is an
-                    estimate only. The final cost comes from the token usage OpenAI returns after each
+                    per product · {qualityOption.label} quality · {aspectOption.label} ·{" "}
+                    {imageModelLabel(activeModel)}. This is an estimate only. The final cost comes from
+                    the token usage {provider === "gemini" ? "Gemini" : "OpenAI"} returns after each
                     product.
                   </p>
                 </div>
@@ -822,7 +972,13 @@ export function BulkCatalog({
               <Button
                 size="sm"
                 onClick={() => void createJob()}
-                disabled={creating || uploading > 0 || products.length === 0 || !queueReady}
+                disabled={
+                  creating ||
+                  uploading > 0 ||
+                  products.length === 0 ||
+                  !queueReady ||
+                  connectionState === "error"
+                }
                 className="mt-3 w-full gap-1.5"
               >
                 {creating ? <Spinner className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
@@ -830,6 +986,12 @@ export function BulkCatalog({
                   ? "Queueing…"
                   : `Queue ${products.length} product${products.length === 1 ? "" : "s"}`}
               </Button>
+              {connectionState === "error" ? (
+                <p className="mt-2 text-center text-[10px] leading-relaxed text-[var(--danger)]">
+                  {connectionMessage} Fix the connection above or pick the other provider before
+                  queueing.
+                </p>
+              ) : null}
               <p className="mt-2 text-center text-[10px] leading-relaxed text-[var(--muted-2)]">
                 Products are generated one at a time in the background. The daily and monthly spending
                 limits still apply. Jobs stay queued until the worker is running.
@@ -880,6 +1042,7 @@ export function BulkCatalog({
                         </Badge>
                       </div>
                       <p className="mt-1 text-[11px] leading-relaxed text-[var(--muted)]">
+                        {(job.input.provider ?? "openai") === "gemini" ? "Gemini" : "OpenAI"} ·{" "}
                         {job.templateName} · {job.settings.subjectName ?? job.input.subjectId} ·{" "}
                         {job.settings.qualityLabel} quality · {job.settings.count} image
                         {job.settings.count === 1 ? "" : "s"} per product · {formatDateTime(job.createdAt)}

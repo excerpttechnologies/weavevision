@@ -15,6 +15,7 @@ import {
   POSES,
   QUALITY_OPTIONS,
 } from "@/lib/options";
+import { geminiImageModel, hasGeminiKey } from "@/lib/gemini";
 import { hasOpenAIKey, imageModel } from "@/lib/openai";
 import { buildPrompt, findSubject } from "@/lib/prompt-builder";
 import { estimateGenerationCost } from "@/lib/pricing";
@@ -32,6 +33,7 @@ import {
 } from "@/lib/store";
 import { summarizeUsage } from "@/lib/usage";
 import type {
+  AiProvider,
   BulkJobRecord,
   GenerationSettings,
   ModelProfile,
@@ -73,17 +75,33 @@ export async function POST(request: Request) {
 
   if (!isQueueConfigured()) {
     return errorResponse(
-      "Bulk catalog needs a Redis queue. Set REDIS_URL in .env.local, restart the app, and start the worker with npm run worker.",
+      "Bulk catalog needs a Redis queue. Set REDIS_URL in .env, restart the app, and start the worker with npm run worker.",
       503,
       { code: "queue_not_configured" },
     );
   }
 
-  if (!hasOpenAIKey()) {
+  // Resolve the provider for this job (request → env default → "openai").
+  const resolvedProvider: AiProvider =
+    body.provider ??
+    ((process.env.DEFAULT_AI_PROVIDER?.trim().toLowerCase() as AiProvider | undefined) ?? "openai");
+  if (resolvedProvider !== "openai" && resolvedProvider !== "gemini") {
     return errorResponse(
-      "OPENAI_API_KEY is not set on the server. Add it to .env.local, restart the app and the worker, then queue the job again.",
+      `Invalid AI provider "${resolvedProvider}". Must be "openai" or "gemini".`,
+      400,
+      { code: "invalid_provider" },
+    );
+  }
+
+  // Require only the selected provider's key — no silent fallback.
+  const missingKey =
+    resolvedProvider === "gemini" ? !hasGeminiKey() : !hasOpenAIKey();
+  if (missingKey) {
+    const envName = resolvedProvider === "gemini" ? "GEMINI_API_KEY" : "OPENAI_API_KEY";
+    return errorResponse(
+      `${envName} is not set on the server. Add it to .env, restart the app and the worker, then queue the job again.`,
       503,
-      { code: "missing_api_key" },
+      { code: "missing_api_key", provider: resolvedProvider },
     );
   }
 
@@ -136,9 +154,11 @@ export async function POST(request: Request) {
 
     const aspect = ASPECT_OPTIONS.find((item) => item.id === body.aspectRatio) ?? ASPECT_OPTIONS[0];
     const quality = QUALITY_OPTIONS.find((item) => item.id === body.quality) ?? QUALITY_OPTIONS[1];
-    const model = imageModel();
+    const model = resolvedProvider === "gemini" ? geminiImageModel() : imageModel();
 
     const generationSettings: GenerationSettings = {
+      generationMode: "reference",
+      provider: resolvedProvider,
       category: category.id,
       templateId: template.id,
       templateName: template.name,
@@ -220,6 +240,7 @@ export async function POST(request: Request) {
       templateName: template.name,
       settings: generationSettings,
       input: {
+        provider: resolvedProvider,
         templateId: template.id,
         category: category.id,
         subjectId: body.subjectId,
