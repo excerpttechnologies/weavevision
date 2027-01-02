@@ -28,7 +28,8 @@ import {
 } from "@/lib/options";
 import { estimateGenerationCost } from "@/lib/pricing";
 import { buildPrompt, findSubject } from "@/lib/prompt-builder";
-import { enqueueBulkJob, isQueueConfigured } from "@/lib/queue";
+import { dispatchBulkJob } from "@/lib/bulk-dispatch";
+import { isQueueConfigured } from "@/lib/queue";
 import { listCatalogFolders } from "@/lib/r2-catalog";
 import { rateLimit } from "@/lib/rate-limit";
 import { bulkAutomationCreateSchema } from "@/lib/schemas";
@@ -441,7 +442,7 @@ export async function POST(request: Request) {
     }
 
     try {
-      await enqueueBulkJob(job.id);
+      await dispatchBulkJob(job.id);
     } catch (error) {
       logServerError("enqueue bulk automation job", error);
       const finishedAt = new Date().toISOString();

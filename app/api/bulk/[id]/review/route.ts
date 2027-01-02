@@ -16,7 +16,8 @@ import {
   rejectItem,
   requestItemRegeneration,
 } from "@/lib/catalog-review";
-import { enqueueBulkJob, enqueueRegenerationJob, isQueueConfigured } from "@/lib/queue";
+import { dispatchBulkJob, dispatchRegenerationJob } from "@/lib/bulk-dispatch";
+import { isQueueConfigured } from "@/lib/queue";
 import { bulkJobReviewSchema } from "@/lib/schemas";
 import { getBulkJob, saveBulkJob } from "@/lib/store";
 import type { BulkItem, BulkJobRecord } from "@/lib/types";
@@ -111,7 +112,7 @@ async function queueItemRetry(
   let queued = false;
   if (isQueueConfigured()) {
     try {
-      await enqueueBulkJob(job.id, { force: true });
+      await dispatchBulkJob(job.id, { force: true });
       queued = true;
     } catch (error) {
       logServerError("enqueue retry", error);
@@ -256,7 +257,7 @@ export async function POST(request: Request, { params }: RouteContext) {
       let queued = false;
       if (isQueueConfigured()) {
         try {
-          await enqueueRegenerationJob(job.id, item.id);
+          await dispatchRegenerationJob(job.id, item.id);
           queued = true;
         } catch (error) {
           logServerError("enqueue regeneration", error);

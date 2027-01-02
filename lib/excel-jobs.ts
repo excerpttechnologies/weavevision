@@ -9,11 +9,8 @@ import {
 import { finalizeCancelledJob } from "./bulk-control";
 import { activeVersion, approvedFolderSegment, approvedImageUrls } from "./catalog-review";
 import { validateBarcodes } from "./barcode-catalog";
-import {
-  cancelQueuedBulkJob,
-  enqueueBulkJob,
-  isQueueConfigured,
-} from "./queue";
+import { dispatchBulkJob } from "./bulk-dispatch";
+import { cancelQueuedBulkJob, isQueueConfigured } from "./queue";
 import { ASPECT_OPTIONS, BACKGROUNDS, LIGHTING_OPTIONS, POSES, QUALITY_OPTIONS } from "./options";
 import { estimateGenerationCost } from "./pricing";
 import { buildPrompt, findSubject } from "./prompt-builder";
@@ -547,7 +544,7 @@ export async function createExcelBatchJobs(
 
   for (const job of jobs) {
     try {
-      await enqueueBulkJob(job.id);
+      await dispatchBulkJob(job.id);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       enqueueErrors.push({ job, message });
@@ -959,7 +956,7 @@ export async function applyExcelBatchControl(
       job.updatedAt = now;
       await saveBulkJob(job);
       try {
-        await enqueueBulkJob(job.id, { force: true });
+        await dispatchBulkJob(job.id, { force: true });
         resumed += 1;
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);

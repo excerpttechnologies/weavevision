@@ -19,7 +19,8 @@ import { geminiImageModel, hasGeminiKey } from "@/lib/gemini";
 import { hasOpenAIKey, imageModel } from "@/lib/openai";
 import { buildPrompt, findSubject } from "@/lib/prompt-builder";
 import { estimateGenerationCost } from "@/lib/pricing";
-import { enqueueBulkJob, isQueueConfigured } from "@/lib/queue";
+import { dispatchBulkJob } from "@/lib/bulk-dispatch";
+import { isQueueConfigured } from "@/lib/queue";
 import { rateLimit } from "@/lib/rate-limit";
 import { BULK_MAX_ITEMS, bulkCreateSchema } from "@/lib/schemas";
 import {
@@ -281,7 +282,7 @@ export async function POST(request: Request) {
     await saveBulkJob(job);
 
     try {
-      await enqueueBulkJob(job.id);
+      await dispatchBulkJob(job.id);
     } catch (error) {
       logServerError("enqueue bulk job", error);
       const finishedAt = new Date().toISOString();

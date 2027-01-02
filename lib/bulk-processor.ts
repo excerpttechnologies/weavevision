@@ -62,6 +62,7 @@ import {
   redisConnectionOptions,
   type BulkQueueJobData,
 } from "./queue";
+import { startWorkerHeartbeat } from "./worker-health";
 import { downloadImageSource, downloadR2Key } from "./storage";
 import {
   catalogProductId,
@@ -1703,6 +1704,8 @@ export function startBulkWorker(): Worker {
       concurrency,
     },
   );
+
+  startWorkerHeartbeat();
 
   worker.on("ready", () => {
     log("connected to Redis; waiting for bulk jobs");

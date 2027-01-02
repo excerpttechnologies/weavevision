@@ -8,7 +8,8 @@ import {
 } from "@/lib/api";
 import { finalizeCancelledJob, uploadApprovedItems } from "@/lib/bulk-control";
 import { STOPPED_CONFIRMATION_MESSAGE } from "@/lib/catalog-review";
-import { cancelQueuedBulkJob, enqueueBulkJob, isQueueConfigured } from "@/lib/queue";
+import { dispatchBulkJob } from "@/lib/bulk-dispatch";
+import { cancelQueuedBulkJob, isQueueConfigured } from "@/lib/queue";
 import { bulkJobControlSchema } from "@/lib/schemas";
 import { getBulkJob, saveBulkJob } from "@/lib/store";
 import type { BulkJobRecord } from "@/lib/types";
@@ -95,7 +96,7 @@ export async function POST(request: Request, { params }: RouteContext) {
       job.updatedAt = now;
       await saveBulkJob(job);
       try {
-        await enqueueBulkJob(job.id, { force: true });
+        await dispatchBulkJob(job.id, { force: true });
       } catch (error) {
         logServerError("enqueue resumed bulk job", error);
         job.status = previous.status;
