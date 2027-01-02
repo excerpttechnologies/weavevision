@@ -718,6 +718,64 @@ export function detectErpImageConflict(
   return { conflict: reasons.length > 0, reasons };
 }
 
+export type OfflineErpGate = {
+  erpMatchStatus: ErpMatchStatus;
+  erpMatchCode: string;
+  /** Non-empty when the product must be flagged for human review. */
+  reason?: string;
+};
+
+/**
+ * ERP gate for one product when the ERP database is temporarily unreachable at
+ * worker time. The Print Description snapshot already captured during
+ * validation (or a manual description) is enough to generate with the real
+ * product identity; products with no description context are flagged for
+ * review instead of failing the whole batch or fabricating a description.
+ */
+export function offlineErpGate(input: {
+  barcode?: string;
+  erpMatchStatus?: ErpMatchStatus;
+  erpMatchCode?: string;
+  stored: ErpProductSnapshot | undefined;
+  manualDescription?: string;
+  allowMissingErpFallback: boolean;
+  erpMessage?: string;
+}): OfflineErpGate {
+  const barcode = input.barcode ?? "";
+  const manual = input.manualDescription?.trim() ?? "";
+  const storedDescription = input.stored?.printDescription?.trim() ?? "";
+  const status = input.erpMatchStatus ?? "not_found";
+
+  if (status === "conflict") {
+    return {
+      erpMatchStatus: "conflict",
+      erpMatchCode: input.erpMatchCode ?? ERP_MATCH_CODES.conflict,
+      reason: `Multiple conflicting ERP records match barcode ${barcode}. Flagged for manual review.`,
+    };
+  }
+  if (manual) {
+    return { erpMatchStatus: "manual", erpMatchCode: ERP_MATCH_CODES.manual };
+  }
+  if (storedDescription) {
+    // The description was resolved from the ERP during validation; keep the
+    // matched status so reports and history stay accurate.
+    return { erpMatchStatus: "matched", erpMatchCode: ERP_MATCH_CODES.matched };
+  }
+  if (input.allowMissingErpFallback) {
+    return {
+      erpMatchStatus: status === "matched" ? "not_found" : status,
+      erpMatchCode:
+        status === "matched" ? ERP_MATCH_CODES.not_found : input.erpMatchCode ?? ERP_MATCH_CODES.not_found,
+    };
+  }
+  const suffix = input.erpMessage?.trim() ? ` (${input.erpMessage.trim()})` : "";
+  return {
+    erpMatchStatus: "unavailable",
+    erpMatchCode: ERP_MATCH_CODES.unavailable,
+    reason: `No ERP Print Description was captured for barcode ${barcode} during validation and the ERP database is temporarily unreachable${suffix}. Retry this product once the ERP connection is restored.`,
+  };
+}
+
 const SAREe_TEMPLATE_PREFERENCE = [
   "saree-black-mannequin",
   "saree-white-mannequin",

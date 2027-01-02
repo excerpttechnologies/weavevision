@@ -70,6 +70,7 @@ async function runSuite(): Promise<void> {
     barcodeR2Folder,
     excelOutputPrefix,
     isBarcodeImageKey,
+    offlineErpGate,
   } = automation;
   const { validateBarcodes } = catalog;
 
@@ -534,6 +535,80 @@ async function runSuite(): Promise<void> {
     assert.equal(result.rows[0].r2Status, "r2_unavailable");
     assert.equal(result.rows[0].ready, false);
     assert.equal(result.summary.imagesNotFound, 1);
+  });
+
+  // ── Offline ERP gate (stored Print Description fallback) ─────────────────
+
+  await test("offline ERP gate keeps generating with the stored Print Description", () => {
+    const stored = {
+      barcodeNo: "12A1456",
+      printDescription: "Blue cotton saree",
+      itemCode: "ITM-1",
+    };
+    const fresh = offlineErpGate({
+      barcode: "12A1456",
+      erpMatchStatus: "matched",
+      stored,
+      allowMissingErpFallback: false,
+      erpMessage: "The Woven Essence ERP database could not be reached.",
+    });
+    assert.equal(fresh.erpMatchStatus, "matched");
+    assert.equal(fresh.erpMatchCode, ERP_MATCH_CODES.matched);
+    assert.equal(fresh.reason, undefined);
+
+    // Rows that failed under the old hard-fail worker carry "unavailable";
+    // the stored snapshot restores them to matched so retry can generate.
+    const recovered = offlineErpGate({
+      barcode: "12A1456",
+      erpMatchStatus: "unavailable",
+      erpMatchCode: ERP_MATCH_CODES.unavailable,
+      stored,
+      allowMissingErpFallback: false,
+    });
+    assert.equal(recovered.erpMatchStatus, "matched");
+    assert.equal(recovered.reason, undefined);
+  });
+
+  await test("offline ERP gate flags rows without a description instead of fabricating one", () => {
+    const blocked = offlineErpGate({
+      barcode: "7A3768",
+      erpMatchStatus: "not_found",
+      stored: undefined,
+      allowMissingErpFallback: false,
+      erpMessage: "The Woven Essence ERP database could not be reached.",
+    });
+    assert.equal(blocked.erpMatchStatus, "unavailable");
+    assert.equal(blocked.erpMatchCode, ERP_MATCH_CODES.unavailable);
+    assert.match(blocked.reason ?? "", /7A3768/);
+    assert.match(blocked.reason ?? "", /Retry this product/);
+
+    const fallback = offlineErpGate({
+      barcode: "7A3768",
+      erpMatchStatus: "not_found",
+      stored: undefined,
+      allowMissingErpFallback: true,
+    });
+    assert.equal(fallback.reason, undefined);
+    assert.equal(fallback.erpMatchStatus, "not_found");
+
+    const manual = offlineErpGate({
+      barcode: "7A3768",
+      erpMatchStatus: "unavailable",
+      stored: undefined,
+      manualDescription: "Handwritten green saree",
+      allowMissingErpFallback: false,
+    });
+    assert.equal(manual.reason, undefined);
+    assert.equal(manual.erpMatchStatus, "manual");
+
+    const conflict = offlineErpGate({
+      barcode: "8A1235",
+      erpMatchStatus: "conflict",
+      stored: { barcodeNo: "8A1235", printDescription: "Green linen fabric" },
+      allowMissingErpFallback: true,
+    });
+    assert.equal(conflict.erpMatchStatus, "conflict");
+    assert.match(conflict.reason ?? "", /conflicting ERP records/i);
   });
 
   // ── Export workbooks ──────────────────────────────────────────────────────

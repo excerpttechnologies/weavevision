@@ -18,6 +18,7 @@ import {
   excelOutputPrefix,
   extractProductBarcode,
   isBarcodeImageKey,
+  offlineErpGate,
   presentationHint,
   selectTemplateForProduct,
 } from "./catalog-automation";
@@ -903,49 +904,43 @@ async function processAutomationJob(
 
   const queuedItems = job.items.filter((item) => item.status === "queued");
 
-  // Resolve every queued product's barcode against the ERP in batches. If the
-  // ERP is unreachable, pause the whole job before any paid request is made.
+  // Resolve every queued product's barcode against the ERP in batches. When the
+  // ERP is temporarily unreachable, keep going for products that already carry
+  // the Print Description snapshot captured during validation (stored on the
+  // job item) and block only products without any description context.
   const erpMap = new Map<string, ErpResolution>();
+  let erpLive = true;
+  let erpUnavailableMessage = "";
   if (queuedItems.length > 0) {
     const erpStatus = await erpCatalogStatus();
     if (!erpStatus.available) {
-      const pauseMessage = `${erpStatus.message ?? "The Woven Essence ERP database could not be reached."} ERP-dependent processing is paused; no images were generated.`;
+      erpLive = false;
+      erpUnavailableMessage =
+        erpStatus.message ?? "The Woven Essence ERP database could not be reached.";
+      log(
+        `bulk automation job ${job.id}: ERP unreachable, using stored Print Descriptions where available`,
+      );
+    } else {
+      const barcodes: string[] = [];
       for (const item of queuedItems) {
-        item.status = "failed";
-        item.error = pauseMessage;
-        item.stage = undefined;
-        item.erpMatchStatus = "unavailable";
-        item.erpMatchCode = ERP_MATCH_CODES.unavailable;
-        await updateCatalogRegistry(job, item, "failed", { error: pauseMessage });
+        item.barcode =
+          item.barcode ||
+          extractProductBarcode(item.sourceProductKey ?? "", item.sourceImageKeys ?? []);
+        if (item.barcode) barcodes.push(item.barcode);
       }
-      recalculateJobTotals(job);
-      job.status = job.completedItems > 0 ? "completed_with_errors" : "failed";
-      job.error = pauseMessage;
-      job.finishedAt = new Date().toISOString();
-      job.updatedAt = job.finishedAt;
-      job.lease = undefined;
-      await saveBulkJob(job);
-      log(`bulk automation job ${job.id} paused: ERP unavailable`);
-      return;
-    }
-
-    const barcodes: string[] = [];
-    for (const item of queuedItems) {
-      item.barcode =
-        item.barcode ||
-        extractProductBarcode(item.sourceProductKey ?? "", item.sourceImageKeys ?? []);
-      if (item.barcode) barcodes.push(item.barcode);
-    }
-    try {
-      const resolved = await lookupErpProducts(barcodes);
-      for (const [barcode, resolution] of resolved) erpMap.set(barcode, resolution);
-    } catch (error) {
-      const message =
-        error instanceof ErpUnavailableError
-          ? error.message
-          : "The Woven Essence ERP database could not be reached.";
-      fatalCode = "erp_unavailable";
-      fatalMessage = `${message} ERP-dependent processing is paused; no images were generated.`;
+      try {
+        const resolved = await lookupErpProducts(barcodes);
+        for (const [barcode, resolution] of resolved) erpMap.set(barcode, resolution);
+      } catch (error) {
+        erpLive = false;
+        erpUnavailableMessage =
+          error instanceof ErpUnavailableError
+            ? error.message
+            : "The Woven Essence ERP database could not be reached.";
+        log(
+          `bulk automation job ${job.id}: ERP lookup failed, using stored Print Descriptions where available`,
+        );
+      }
     }
   }
 
@@ -971,10 +966,6 @@ async function processAutomationJob(
 
     if (fatalCode) {
       await failAutomationItem(job, item, fatalMessage);
-      if (fatalCode === "erp_unavailable") {
-        item.erpMatchStatus = "unavailable";
-        item.erpMatchCode = ERP_MATCH_CODES.unavailable;
-      }
       job.error = fatalMessage;
       recalculateJobTotals(job);
       await persistRunning(job);
@@ -1015,49 +1006,73 @@ async function processAutomationJob(
     item.barcode =
       item.barcode || extractProductBarcode(item.sourceProductKey ?? "", imageKeys);
     const barcodeKey = item.barcode ? normalizeErpBarcode(item.barcode) : "";
-    let resolution = barcodeKey ? erpMap.get(barcodeKey) : undefined;
-    if (!resolution && barcodeKey) {
+    let resolution = erpLive && barcodeKey ? erpMap.get(barcodeKey) : undefined;
+    if (erpLive && !resolution && barcodeKey) {
       try {
         const single = await lookupErpProducts([item.barcode ?? barcodeKey]);
         resolution = single.get(barcodeKey);
         if (resolution) erpMap.set(barcodeKey, resolution);
       } catch (error) {
-        const message =
+        // The ERP dropped mid-job: keep using the per-product snapshot that
+        // was captured during validation instead of failing the batch.
+        erpLive = false;
+        erpUnavailableMessage =
           error instanceof ErpUnavailableError
             ? error.message
             : "The Woven Essence ERP database could not be reached.";
-        fatalCode = "erp_unavailable";
-        fatalMessage = `${message} ERP-dependent processing is paused; no images were generated.`;
-        job.error = fatalMessage;
-        item.erpMatchStatus = "unavailable";
-        item.erpMatchCode = ERP_MATCH_CODES.unavailable;
-        await failAutomationItem(job, item, fatalMessage);
-        recalculateJobTotals(job);
-        await persistRunning(job);
-        continue;
+        log(
+          `bulk automation job ${job.id}: ERP unreachable, using stored Print Descriptions where available`,
+        );
+        resolution = undefined;
       }
     }
     applyErpResolution(item, resolution, now);
 
     const manualDescription = item.manualDescription?.trim() || undefined;
-    const erpMatchStatus = item.erpMatchStatus ?? "not_found";
-    const conflict = erpMatchStatus === "conflict";
-    const missing = erpMatchStatus === "not_found" || erpMatchStatus === "print_description_missing";
-    if (conflict || (missing && !automation.allowMissingErpFallback && !manualDescription)) {
-      const reason =
-        resolution?.message ??
-        (conflict
-          ? `Multiple conflicting ERP records match barcode ${item.barcode}. Flagged for manual review.`
-          : `No usable ERP Print Description for barcode ${item.barcode}. Enter a manual description or enable AI-only fallback.`);
-      await markAutomationItemNeedsReview(job, item, reason);
-      log(
-        `bulk automation job ${job.id} item ${item.index + 1}/${job.totalItems} needs review (${item.erpMatchCode})`,
-      );
-      await persistRunning(job);
-      continue;
-    }
 
-    await persistRunning(job);
+    if (!erpLive) {
+      // ERP unreachable now: rely on the Print Description snapshot captured
+      // during validation. Rows without any description are flagged for review.
+      const gate = offlineErpGate({
+        barcode: item.barcode,
+        erpMatchStatus: item.erpMatchStatus,
+        erpMatchCode: item.erpMatchCode,
+        stored: item.erp,
+        manualDescription,
+        allowMissingErpFallback: automation.allowMissingErpFallback === true,
+        erpMessage: erpUnavailableMessage,
+      });
+      item.erpMatchStatus = gate.erpMatchStatus;
+      item.erpMatchCode = gate.erpMatchCode;
+      if (gate.reason) {
+        await markAutomationItemNeedsReview(job, item, gate.reason);
+        log(
+          `bulk automation job ${job.id} item ${item.index + 1}/${job.totalItems} needs review (${item.erpMatchCode})`,
+        );
+        await persistRunning(job);
+        continue;
+      }
+      await persistRunning(job);
+    } else {
+      const erpMatchStatus = item.erpMatchStatus ?? "not_found";
+      const conflict = erpMatchStatus === "conflict";
+      const missing = erpMatchStatus === "not_found" || erpMatchStatus === "print_description_missing";
+      if (conflict || (missing && !automation.allowMissingErpFallback && !manualDescription)) {
+        const reason =
+          resolution?.message ??
+          (conflict
+            ? `Multiple conflicting ERP records match barcode ${item.barcode}. Flagged for manual review.`
+            : `No usable ERP Print Description for barcode ${item.barcode}. Enter a manual description or enable AI-only fallback.`);
+        await markAutomationItemNeedsReview(job, item, reason);
+        log(
+          `bulk automation job ${job.id} item ${item.index + 1}/${job.totalItems} needs review (${item.erpMatchCode})`,
+        );
+        await persistRunning(job);
+        continue;
+      }
+
+      await persistRunning(job);
+    }
 
     // ── Download original R2 images (read-only) ─────────────────────────────
     let dataUrls: string[] = [];
