@@ -165,7 +165,7 @@ export type ModelProfile = {
 
 export type BulkItemStatus = "queued" | "processing" | "analyzed" | "completed" | "failed" | "skipped" | "needs_review";
 
-export type CatalogPresentation = "auto" | "saree-draping" | "fabric-photography";
+export type CatalogPresentation = "auto" | "saree-draping" | "fabric-photography" | "custom-template";
 export type CatalogProcessingMode = "analyze_only" | "analyze_generate";
 export type CatalogProductKind = "saree" | "fabric" | "other-textile";
 export type CatalogProductStatus = "pending" | "generated" | "analyzed" | "failed" | "needs_review";
@@ -316,6 +316,8 @@ export type BulkItem = {
   regenerateRequestedAt?: string;
   retryCount?: number;
   lastRegenerationError?: string;
+  /** Actual or estimated cost accumulated for this product (analysis + generation + fidelity). */
+  costUsd?: number;
 };
 
 export type BulkJobStatus =
@@ -370,8 +372,17 @@ export type BulkJobInput = {
   styleReferenceUrl: string;
 };
 
+export type BulkExcelImportMeta = {
+  fileName: string;
+  sheetName?: string;
+  columnLabel?: string;
+  totalExcelRows: number;
+  uniqueBarcodes: number;
+  duplicateRowCount: number;
+};
+
 export type BulkAutomationConfig = {
-  source: "r2";
+  source: "r2" | "excel";
   folders: string[];
   presentation: CatalogPresentation;
   productLimit: number | "all";
@@ -383,6 +394,22 @@ export type BulkAutomationConfig = {
   folderProducts: Record<string, number>;
   /** Explicit user approval to use AI-only classification when ERP data is missing. */
   allowMissingErpFallback?: boolean;
+  /** Custom template chosen when presentation is "custom-template". */
+  templateId?: string;
+  /** Optional model/mannequin override selected in the Excel job configuration. */
+  subjectId?: string;
+  /** Optional background override selected in the Excel job configuration. */
+  backgroundId?: string;
+  /** Number of generated images per barcode (default 1). */
+  imagesPerBarcode?: number;
+  /** Excel import metadata for Excel barcode jobs. */
+  excelImport?: BulkExcelImportMeta;
+  /** Parent batch id so large Excel imports run as bounded child jobs. */
+  batchId?: string;
+  batchIndex?: number;
+  batchCount?: number;
+  batchRequestId?: string;
+  batchName?: string;
 };
 
 export type BulkJobRecord = {

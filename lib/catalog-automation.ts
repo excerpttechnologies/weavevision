@@ -79,6 +79,34 @@ export const CATALOG_PRESENTATION_OPTIONS: {
   },
 ];
 
+/** Presentation modes offered for Excel barcode imports (Smart Auto → Custom Template). */
+export const EXCEL_PRESENTATION_OPTIONS: {
+  id: CatalogPresentation;
+  label: string;
+  description: string;
+}[] = [
+  {
+    id: "auto",
+    label: "Smart Auto",
+    description: "Detect the product type automatically and choose the best presentation for each barcode.",
+  },
+  {
+    id: "saree-draping",
+    label: "Saree Draping",
+    description: "Drape every product using the Saree to Black Mannequin or selected AI model template.",
+  },
+  {
+    id: "fabric-photography",
+    label: "Fabric Photography",
+    description: "Premium textile photography with natural folds, spiral or flowing fabric compositions.",
+  },
+  {
+    id: "custom-template",
+    label: "Custom Template",
+    description: "Use a template you choose from the existing template library for every barcode.",
+  },
+];
+
 export const CATALOG_PROCESSING_MODE_OPTIONS: {
   id: CatalogProcessingMode;
   label: string;
@@ -197,6 +225,70 @@ export function sanitizeFolderSegment(folder: string): string {
 
 export function automationOutputPrefix(folder: string): string {
   return `outputs/${sanitizeFolderSegment(folder)}`;
+}
+
+/**
+ * Derives the Cloudflare R2 folder from a barcode prefix.
+ * Examples: 6A1234 -> 6A, 12A1456 -> 12A, 10A3664 -> 10A.
+ */
+export function barcodeR2Folder(barcode: string): string | null {
+  const normalized = normalizeBarcode(barcode);
+  const match = normalized.match(/^(\d+[A-Z]+)/);
+  return match ? match[1] : null;
+}
+
+/**
+ * True only when the R2 object key belongs to the exact barcode product.
+ * Prevents partial matches such as 12A1456 matching 12A14560 or 12A1456A.
+ * Supported layouts:
+ *   images/12A/12A1456.jpg
+ *   images/12A/12A1456_1.jpg
+ *   images/12A/12A1456_2.webp
+ *   images/12A/12A1456_closeup.jpg
+ *   images/12A/12A1456 (1).jpg
+ *   images/12A/12A1456/anything.jpg
+ */
+export function isBarcodeImageKey(key: string, folder: string, barcode: string): boolean {
+  if (!isCatalogImageKey(key)) return false;
+  const safeFolder = folder.replace(/^\/+|\/+$/g, "");
+  const prefix = `${CATALOG_R2_PREFIX}${safeFolder}/`;
+  if (!safeFolder || !key.startsWith(prefix)) return false;
+  const rel = key.slice(prefix.length);
+  if (!rel) return false;
+  const segments = rel.split("/");
+  if (segments.some((segment) => !segment || segment === "." || segment === "..")) return false;
+  const target = normalizeBarcode(barcode);
+  if (!target) return false;
+  if (segments.length > 1) {
+    // Subfolder products: the folder name (or its view-stripped base) must equal the barcode.
+    const folderName = normalizeBarcode(analyzeStem(segments[0]).base);
+    return folderName === target || normalizeBarcode(segments[0]) === target;
+  }
+  const stem = stripExtension(segments[0]);
+  const candidate = normalizeBarcode(analyzeStem(stem).base);
+  return candidate === target;
+}
+
+/** Sorted image keys that belong to the exact barcode inside one R2 folder. */
+export function barcodeImageKeys(folder: string, keys: string[], barcode: string): string[] {
+  return keys.filter((key) => isBarcodeImageKey(key, folder, barcode)).sort(naturalCompare);
+}
+
+/**
+ * Generated catalog images are stored separately from original R2 sources:
+ * ai-generated/catalog/<folder>/<barcode>/...
+ */
+export function excelOutputPrefix(folder: string, barcode: string): string {
+  const barcodeSegment = sanitizeFolderSegment(normalizeBarcode(barcode) || "product");
+  return `ai-generated/catalog/${sanitizeFolderSegment(folder)}/${barcodeSegment}`;
+}
+
+/** Presentation option label for a given mode (used in results/UI). */
+export function presentationLabel(presentation: CatalogPresentation): string {
+  return (
+    EXCEL_PRESENTATION_OPTIONS.find((option) => option.id === presentation)?.label ??
+    (presentation === "custom-template" ? "Custom Template" : "Smart Auto")
+  );
 }
 
 export function normalizeBarcode(value: string): string {

@@ -15,7 +15,9 @@ import {
   catalogProductProfile,
   detectErpImageConflict,
   detectProductKind,
+  excelOutputPrefix,
   extractProductBarcode,
+  isBarcodeImageKey,
   presentationHint,
   selectTemplateForProduct,
 } from "./catalog-automation";
@@ -66,6 +68,7 @@ import {
   getCatalogProduct,
   getTemplate,
   listAllBulkJobs,
+  listCustomModels,
   listTemplates,
   saveBulkJob,
   saveCatalogProduct,
@@ -77,6 +80,7 @@ import type {
   CatalogProductKind,
   CatalogProductStatus,
   GenerationSettings,
+  ModelProfile,
   ProductAttributes,
   TokenUsage,
 } from "./types";
@@ -616,6 +620,7 @@ async function regenerateItem(
   let outputPrefix: string | undefined;
 
   if (job.automation) {
+    const automation = job.automation;
     const templateId = item.selectedTemplateId ?? job.templateId;
     const template = await getTemplate(templateId);
     if (!template) {
@@ -627,7 +632,33 @@ async function regenerateItem(
     const attributes = item.analysis ?? {};
     const kind: CatalogProductKind = item.productKind ?? "saree";
     const manualDescription = item.manualDescription?.trim() || undefined;
-    const profile = catalogProductProfile(kind, attributes, manualDescription);
+    const baseProfile = catalogProductProfile(kind, attributes, manualDescription);
+    const customProfiles: ModelProfile[] = (await listCustomModels()).map((model) => ({
+      id: model.id,
+      name: model.name,
+      group: model.group as ModelProfile["group"],
+      description: model.description,
+      skinTone: "",
+      hair: "",
+      body: "",
+      prompt: model.prompt,
+      custom: true,
+    }));
+    const backgroundId = automation.backgroundId ?? baseProfile.backgroundId;
+    const background =
+      BACKGROUNDS.find((entry) => entry.id === backgroundId) ?? BACKGROUNDS[0];
+    const subject =
+      findSubject(automation.subjectId ?? baseProfile.subjectId, customProfiles) ??
+      findSubject(baseProfile.subjectId, customProfiles);
+    const profile = {
+      ...baseProfile,
+      subjectId: subject?.id ?? baseProfile.subjectId,
+      backgroundId: background.id,
+    };
+    const imagesPerBarcode = Math.max(
+      1,
+      Math.min(4, automation.imagesPerBarcode ?? job.input.count ?? 1),
+    );
     const qualityOption =
       QUALITY_OPTIONS.find((entry) => entry.id === job.input.quality) ?? QUALITY_OPTIONS[1];
     const aspect =
@@ -653,10 +684,18 @@ async function regenerateItem(
         profile.lighting,
         qualityOption.id,
         aspect.id,
+        imagesPerBarcode,
         manualDescription ?? "",
       ])}|regen:${attempt}`,
     });
-    outputPrefix = item.outputPrefix ?? automationOutputPrefix(item.sourceFolder ?? "");
+    outputPrefix =
+      item.outputPrefix ??
+      (automation.source === "excel"
+        ? excelOutputPrefix(
+            item.sourceFolder ?? "",
+            item.barcode ?? item.sourceProductKey ?? item.id,
+          )
+        : automationOutputPrefix(item.sourceFolder ?? ""));
     input = bulkItemInput(
       {
         id: job.id,
@@ -670,7 +709,7 @@ async function regenerateItem(
           lighting: profile.lighting,
           quality: qualityOption.id,
           aspectRatio: aspect.id,
-          count: 1,
+          count: imagesPerBarcode,
           attributes,
         },
       },
@@ -718,6 +757,7 @@ async function regenerateItem(
       if (fidelityCheck.costUsd) {
         job.costUsd += fidelityCheck.costUsd;
         job.costInr = job.costUsd * job.usdToInr;
+        item.costUsd = (item.costUsd ?? 0) + fidelityCheck.costUsd;
       }
     } catch (error) {
       logError(`bulk job ${job.id} regeneration fidelity check could not run`, error);
@@ -763,6 +803,7 @@ async function regenerateItem(
     job.usage = addUsage(job.usage ?? {}, generation.usage);
     job.costUsd += generation.costUsd;
     job.costInr = job.costUsd * job.usdToInr;
+    item.costUsd = (item.costUsd ?? 0) + generation.costUsd;
   }
   if (job.automation) {
     await updateCatalogRegistry(job, item, "generated", {
@@ -839,6 +880,22 @@ async function processAutomationJob(
     QUALITY_OPTIONS.find((item) => item.id === job.input.quality) ?? QUALITY_OPTIONS[1];
   const aspect =
     ASPECT_OPTIONS.find((item) => item.id === job.input.aspectRatio) ?? ASPECT_OPTIONS[0];
+  const customProfiles: ModelProfile[] = (await listCustomModels()).map((model) => ({
+    id: model.id,
+    name: model.name,
+    group: model.group as ModelProfile["group"],
+    description: model.description,
+    skinTone: "",
+    hair: "",
+    body: "",
+    prompt: model.prompt,
+    custom: true,
+  }));
+  const isExcelSource = automation.source === "excel";
+  const imagesPerBarcode = Math.max(
+    1,
+    Math.min(4, automation.imagesPerBarcode ?? job.input.count ?? 1),
+  );
 
   let fatalCode: string | null = null;
   let fatalMessage = "";
@@ -933,9 +990,15 @@ async function processAutomationJob(
 
     const folder = item.sourceFolder ?? "";
     const folderSelected = folder !== "" && automation.folders.includes(folder);
-    const imageKeys = (item.sourceImageKeys ?? []).filter(
-      (key) => folderSelected && key.startsWith(`${CATALOG_R2_PREFIX}${folder}/`),
-    );
+    const imageKeys = (item.sourceImageKeys ?? []).filter((key) => {
+      if (!folderSelected || !key.startsWith(`${CATALOG_R2_PREFIX}${folder}/`)) return false;
+      if (isExcelSource) {
+        // Excel barcode jobs only ever read images that belong to the exact barcode.
+        const barcode = item.barcode ?? "";
+        return Boolean(barcode) && isBarcodeImageKey(key, folder, barcode);
+      }
+      return true;
+    });
     if (!folderSelected || imageKeys.length === 0) {
       await failAutomationItem(
         job,
@@ -1056,6 +1119,7 @@ async function processAutomationJob(
       job.usage = usage;
       job.costUsd += visionCost;
       job.costInr = job.costUsd * job.usdToInr;
+      item.costUsd = (item.costUsd ?? 0) + visionCost;
     } catch (error) {
       logError(`bulk automation job ${job.id} item ${item.index + 1} analysis failed`, error);
       const friendly =
@@ -1091,9 +1155,19 @@ async function processAutomationJob(
       automation.presentation,
       effectiveDescription,
     );
-    const template = selectTemplateForProduct(templates, item.productKind);
+    const customTemplateRequested =
+      automation.presentation === "custom-template" && Boolean(automation.templateId);
+    const template = customTemplateRequested
+      ? templates.find((entry) => entry.id === automation.templateId && entry.enabled) ?? null
+      : selectTemplateForProduct(templates, item.productKind);
     if (!template) {
-      await failAutomationItem(job, item, "No enabled prompt template is available.");
+      await failAutomationItem(
+        job,
+        item,
+        customTemplateRequested
+          ? "The selected custom template is missing or disabled."
+          : "No enabled prompt template is available.",
+      );
       recalculateJobTotals(job);
       await persistRunning(job);
       continue;
@@ -1101,10 +1175,19 @@ async function processAutomationJob(
     item.selectedTemplateId = template.id;
     item.selectedTemplateName = template.name;
 
-    const profile = catalogProductProfile(item.productKind, attributes, effectiveDescription);
-    const subject = findSubject(profile.subjectId);
+    const baseProfile = catalogProductProfile(item.productKind, attributes, effectiveDescription);
     const background =
-      BACKGROUNDS.find((entry) => entry.id === profile.backgroundId) ?? BACKGROUNDS[0];
+      BACKGROUNDS.find(
+        (entry) => entry.id === (automation.backgroundId ?? baseProfile.backgroundId),
+      ) ?? BACKGROUNDS[0];
+    const subject =
+      findSubject(automation.subjectId ?? baseProfile.subjectId, customProfiles) ??
+      findSubject(baseProfile.subjectId, customProfiles);
+    const profile = {
+      ...baseProfile,
+      subjectId: subject?.id ?? baseProfile.subjectId,
+      backgroundId: background.id,
+    };
     const pose = POSES.find((entry) => entry.id === profile.poseId) ?? POSES[0];
     const lighting =
       LIGHTING_OPTIONS.find((entry) => entry.id === profile.lighting) ?? LIGHTING_OPTIONS[0];
@@ -1126,7 +1209,7 @@ async function processAutomationJob(
       qualityLabel: qualityOption.label,
       aspectRatio: aspect.id,
       size: aspect.size,
-      count: 1,
+      count: imagesPerBarcode,
     };
 
     const erpContext = buildErpPromptContext({
@@ -1170,10 +1253,22 @@ async function processAutomationJob(
       size: aspect.size,
       promptChars: prompt.length,
       inputImageCount,
-      outputCount: 1,
+      outputCount: imagesPerBarcode,
       usdToInr: job.usdToInr,
     }).breakdown.totalUsd;
-    if (automation.maxBudgetUsd > 0 && job.costUsd + estimateUsd > automation.maxBudgetUsd + 1e-9) {
+    let spentUsd = job.costUsd;
+    if (automation.maxBudgetUsd > 0 && automation.batchId) {
+      // Excel batches are split into child jobs; the budget spans the whole batch.
+      const allJobs = await listAllBulkJobs();
+      const siblingSpend = allJobs
+        .filter(
+          (sibling) =>
+            sibling.id !== job.id && sibling.automation?.batchId === automation.batchId,
+        )
+        .reduce((sum, sibling) => sum + (sibling.costUsd ?? 0), 0);
+      spentUsd += siblingSpend;
+    }
+    if (automation.maxBudgetUsd > 0 && spentUsd + estimateUsd > automation.maxBudgetUsd + 1e-9) {
       item.status = "skipped";
       item.error = `Skipped: the maximum generation budget of $${automation.maxBudgetUsd.toFixed(2)} would be exceeded.`;
       item.stage = undefined;
@@ -1204,7 +1299,11 @@ async function processAutomationJob(
     item.stage = "Generating catalog image";
     await persistRunning(job);
 
-    const outputPrefix = automationOutputPrefix(folder);
+    const outputPrefix =
+      item.outputPrefix ??
+      (isExcelSource
+        ? excelOutputPrefix(folder, item.barcode ?? item.sourceProductKey ?? item.id)
+        : automationOutputPrefix(folder));
     // Deterministic identity: unchanged product + ERP metadata + config maps to
     // the same generation, so no duplicate paid image is created.
     const requestId = catalogRequestId({
@@ -1222,7 +1321,9 @@ async function processAutomationJob(
         profile.lighting,
         qualityOption.id,
         aspect.id,
+        imagesPerBarcode,
         manualDescription ?? "",
+        `retry:${item.retryCount ?? 0}`,
       ]),
     });
     const input = bulkItemInput(
@@ -1238,7 +1339,7 @@ async function processAutomationJob(
           lighting: lighting.id,
           quality: qualityOption.id,
           aspectRatio: aspect.id,
-          count: 1,
+          count: imagesPerBarcode,
           attributes,
         },
       },
@@ -1299,6 +1400,7 @@ async function processAutomationJob(
       job.usage = usage;
       job.costUsd += generation.costUsd;
       job.costInr = job.costUsd * job.usdToInr;
+      item.costUsd = (item.costUsd ?? 0) + generation.costUsd;
       item.generatedErpFingerprint = item.erpFingerprint;
       item.erpChanged = false;
     }
@@ -1339,6 +1441,7 @@ async function processAutomationJob(
         if (check.costUsd) {
           job.costUsd += check.costUsd;
           job.costInr = job.costUsd * job.usdToInr;
+          item.costUsd = (item.costUsd ?? 0) + check.costUsd;
         }
       } catch (error) {
         logError(`bulk automation job ${job.id} fidelity check could not run`, error);
@@ -1561,6 +1664,11 @@ async function reconcileFailedJob(jobId: string, error: unknown): Promise<void> 
 export function startBulkWorker(): Worker {
   if (!isQueueConfigured()) throw new Error("REDIS_URL is not set.");
 
+  const envConcurrency = Number.parseInt(process.env.BULK_WORKER_CONCURRENCY ?? "", 10);
+  const concurrency = Number.isFinite(envConcurrency)
+    ? Math.min(8, Math.max(1, envConcurrency))
+    : 1;
+
   const worker = new Worker<BulkQueueJobData>(
     BULK_QUEUE_NAME,
     async (job: Job<BulkQueueJobData>) => {
@@ -1577,7 +1685,7 @@ export function startBulkWorker(): Worker {
     },
     {
       connection: redisConnectionOptions(),
-      concurrency: 1,
+      concurrency,
     },
   );
 

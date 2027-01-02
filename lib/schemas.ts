@@ -155,6 +155,38 @@ export const bulkAutomationCreateSchema = z.object({
 
 export type BulkAutomationCreateInput = z.infer<typeof bulkAutomationCreateSchema>;
 
+/** Create a bounded child batch of barcode automation jobs from an Excel import. */
+export const bulkExcelJobCreateSchema = z.object({
+  requestId: z.string().min(8).max(120),
+  provider: z.enum(["openai", "gemini"]).optional(),
+  name: z.string().min(2).max(100),
+  barcodes: z.array(z.string().min(1).max(80)).min(1).max(5000),
+  excelImport: z.object({
+    fileName: z.string().min(1).max(200),
+    sheetName: z.string().max(120).optional(),
+    columnLabel: z.string().max(160).optional(),
+    totalExcelRows: z.number().int().min(0).max(100000).optional().default(0),
+    uniqueBarcodes: z.number().int().min(0).max(100000).optional().default(0),
+    duplicateRowCount: z.number().int().min(0).max(100000).optional().default(0),
+  }),
+  presentation: z.enum(["auto", "saree-draping", "fabric-photography", "custom-template"]),
+  templateId: z.string().min(1).max(160).optional(),
+  subjectId: z.string().min(1).max(120).optional(),
+  backgroundId: z.string().min(1).max(60).optional(),
+  quality: z.enum(["low", "medium", "high"]),
+  aspectRatio: z.enum(["portrait", "square", "landscape"]),
+  imagesPerBarcode: z.number().int().min(1).max(4).optional().default(1),
+  processingMode: z.enum(["analyze_only", "analyze_generate"]),
+  skipGenerated: z.boolean().optional().default(true),
+  maxBudgetUsd: z.number().min(0).max(100000).optional().default(5),
+  /** Explicit user approval to continue with AI-only classification when ERP data is missing. */
+  allowMissingErpFallback: z.boolean().optional().default(false),
+  /** Explicit confirmation that paid AI image generation may start. */
+  confirmPaidGeneration: z.boolean().optional().default(false),
+});
+
+export type BulkExcelJobCreateInput = z.infer<typeof bulkExcelJobCreateSchema>;
+
 export const bulkManualDescriptionSchema = z.object({
   itemId: z.string().min(1).max(160),
   manualDescription: z.string().max(300).optional().default(""),
@@ -185,7 +217,7 @@ export const bulkRejectionReasonValues = [
 
 /** APPROVE / REJECT / REGENERATE / REMOVE FROM CLOUDFLARE for one generated image. */
 export const bulkJobReviewSchema = z.object({
-  action: z.enum(["approve", "reject", "regenerate", "remove_upload"]),
+  action: z.enum(["approve", "reject", "regenerate", "remove_upload", "retry"]),
   itemId: z.string().min(1).max(160),
   versionId: z.string().max(160).optional(),
   reason: z.enum(bulkRejectionReasonValues).optional(),

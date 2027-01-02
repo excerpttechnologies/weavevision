@@ -90,7 +90,27 @@ export async function executeGeneration(
 ): Promise<ExecuteGenerationResult> {
   const outputPrefix = options.outputPrefix?.trim() || "generated";
   const existing = await findGenerationByRequestId(body.requestId, userId);
-  if (existing) return { ok: true, generation: existing, duplicate: true };
+  if (existing) {
+    if (existing.status === "completed") {
+      return { ok: true, generation: existing, duplicate: true };
+    }
+    if (existing.status === "generating") {
+      return fail(
+        409,
+        "This exact generation request is already in progress. Wait for it to finish instead of sending it again.",
+        "generation_in_progress",
+        existing.id,
+      );
+    }
+    // A previously failed paid request is never retried automatically: the
+    // provider outcome may be unknown, so a retry must use a new request id.
+    return fail(
+      409,
+      "The previous paid generation request for this product failed. Use Retry or Regenerate to start a fresh attempt.",
+      "generation_failed",
+      existing.id,
+    );
+  }
 
   const settings = await getSettings(userId);
   const template = await getTemplate(body.templateId);

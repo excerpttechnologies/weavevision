@@ -13,6 +13,7 @@ import {
   Database,
   Download,
   Eye,
+  FileSpreadsheet,
   FileText,
   FolderOpen,
   ImagePlus,
@@ -74,10 +75,32 @@ import type {
 } from "@/lib/types";
 import { cn, formatDateTime } from "@/lib/utils";
 import { AutomationItemsTable, R2LibraryTable } from "./catalog-table";
+import { AiProviderPicker, type ConnectionState } from "./ai-provider-picker";
+import { ExcelBarcodeImport } from "./excel-import";
 import { JobReviewBoard, type ControlPayload, type ReviewPayload } from "./review-board";
 
 type QueuedProduct = { key: string; label: string; url: string };
-type ConnectionState = "checking" | "connected" | "error";
+type SourceMode = "manual" | "r2" | "excel";
+const SOURCE_OPTIONS: { id: SourceMode; label: string; description: string }[] = [
+  {
+    id: "manual",
+    label: "Manual Image Upload",
+    description:
+      "Upload product photos from your computer. One photo per product, one look for all of them.",
+  },
+  {
+    id: "r2",
+    label: "Cloudflare R2 Folder",
+    description:
+      "Process whole Cloudflare R2 folders with automatic barcode and ERP matching.",
+  },
+  {
+    id: "excel",
+    label: "Excel Barcode Upload",
+    description:
+      "Upload an Excel or CSV of barcodes. Reference images are fetched from R2 and product details from ERP automatically.",
+  },
+];
 type ErpStatus = {
   configured: boolean;
   available: boolean;
@@ -197,91 +220,6 @@ function ItemStatus({ item }: { item: BulkItem }) {
   return <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--muted-2)]" aria-label="Queued" />;
 }
 
-function AiProviderPicker({
-  provider,
-  onSelect,
-  onRetry,
-  serverImageModel,
-  serverGeminiModel,
-  connectionState,
-  connectionMessage,
-}: {
-  provider: AiProvider;
-  onSelect: (provider: AiProvider) => void;
-  onRetry: () => void;
-  serverImageModel: string;
-  serverGeminiModel: string;
-  connectionState: ConnectionState;
-  connectionMessage: string;
-}) {
-  return (
-    <div>
-      <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
-        AI Image Provider
-      </p>
-      <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-2)] p-1">
-        {(["openai", "gemini"] as const).map((p) => (
-          <button
-            key={p}
-            type="button"
-            aria-pressed={provider === p}
-            onClick={() => onSelect(p)}
-            className={cn(
-              "rounded-lg px-3 py-2 text-center text-[11px] transition",
-              provider === p
-                ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-sm"
-                : "text-[var(--muted)] hover:text-[var(--ink)]",
-            )}
-          >
-            <span className="block font-medium uppercase tracking-wider">
-              {p === "openai" ? "OpenAI" : "Gemini"}
-            </span>
-            <span className="mt-0.5 block truncate text-[9px] font-normal normal-case tracking-normal text-[var(--muted-2)]">
-              {p === "openai" ? serverImageModel : serverGeminiModel}
-            </span>
-          </button>
-        ))}
-      </div>
-      <div className="mt-2 flex items-start justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-        <div className="flex min-w-0 items-start gap-2">
-          <span
-            className={cn(
-              "mt-1 h-2 w-2 shrink-0 rounded-full",
-              connectionState === "connected"
-                ? "bg-emerald-500"
-                : connectionState === "error"
-                  ? "bg-[var(--danger)]"
-                  : "animate-pulse bg-amber-500",
-            )}
-          />
-          <div className="min-w-0">
-            <p className="text-[10px] font-medium text-[var(--ink)]">
-              {connectionState === "connected"
-                ? `${provider === "gemini" ? "Gemini" : "OpenAI"} connected`
-                : connectionState === "error"
-                  ? `${provider === "gemini" ? "Gemini" : "OpenAI"} connection issue`
-                  : `Checking ${provider === "gemini" ? "Gemini" : "OpenAI"} connection`}
-            </p>
-            <p className="mt-0.5 text-[9px] leading-relaxed text-[var(--muted-2)]">
-              {connectionMessage}
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          aria-label="Check API connection"
-          title="Check API connection"
-          disabled={connectionState === "checking"}
-          onClick={onRetry}
-          className="shrink-0 rounded-md p-1 text-[var(--muted)] hover:bg-[var(--surface-2)] disabled:opacity-50"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-        </button>
-      </div>
-    </div>
-  );
-}
-
 export function BulkCatalog({
   templates,
   settings,
@@ -305,6 +243,7 @@ export function BulkCatalog({
 }) {
   const enabledTemplates = templates.filter((template) => template.enabled);
 
+  const [sourceMode, setSourceMode] = useState<SourceMode>("manual");
   const [products, setProducts] = useState<QueuedProduct[]>([]);
   const [uploading, setUploading] = useState(0);
   const [uploadError, setUploadError] = useState("");
@@ -967,6 +906,27 @@ export function BulkCatalog({
     setJobs((previous) => previous.map((job) => (job.id === updated.id ? updated : job)));
   }
 
+  const applyJobs = useCallback((updated: BulkJobRecord[]) => {
+    setJobs((previous) => {
+      const merged = new Map(previous.map((job) => [job.id, job]));
+      updated.forEach((job) => merged.set(job.id, job));
+      return Array.from(merged.values()).sort((a, b) =>
+        a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0,
+      );
+    });
+  }, []);
+
+  function selectSource(next: SourceMode) {
+    setSourceMode(next);
+    setActionError("");
+    setNotice("");
+    if (next === "r2") {
+      setFolderStep("folders");
+      setFolderModalOpen(true);
+      void loadFolders();
+    }
+  }
+
   async function handleControl(jobId: string, payload: ControlPayload) {
     if (busyJobId) return;
     setBusyJobId(jobId);
@@ -1171,6 +1131,91 @@ export function BulkCatalog({
         </div>
       ) : null}
 
+      {/* Catalog source selection */}
+      <section className="mb-5">
+        <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
+          Bulk catalog source
+        </p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {SOURCE_OPTIONS.map((option) => {
+            const active = sourceMode === option.id;
+            const Icon =
+              option.id === "manual" ? ImagePlus : option.id === "r2" ? FolderOpen : FileSpreadsheet;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => selectSource(option.id)}
+                className={cn(
+                  "rounded-2xl border px-4 py-3 text-left transition",
+                  active
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)]/40"
+                    : "border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]",
+                )}
+              >
+                <span className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
+                  <Icon className="h-4 w-4 text-[var(--accent)]" />
+                  {option.label}
+                </span>
+                <span className="mt-1 block text-[10px] leading-relaxed text-[var(--muted-2)]">
+                  {option.description}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {sourceMode === "excel" ? (
+        <ExcelBarcodeImport
+          templates={enabledTemplates}
+          settings={settings}
+          customModels={customModels}
+          provider={provider}
+          onSelectProvider={recheckProvider}
+          onRetryConnection={() => recheckProvider()}
+          serverImageModel={serverImageModel}
+          serverGeminiModel={serverGeminiModel}
+          connectionState={connectionState}
+          connectionMessage={connectionMessage}
+          queueReady={queueReady}
+          erpStatus={erpStatus}
+          onJobsUpdated={applyJobs}
+        />
+      ) : sourceMode === "r2" ? (
+        <Card className="p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-[var(--ink)]">
+                Cloudflare R2 folder automation
+              </p>
+              <p className="mt-1 max-w-xl text-xs leading-relaxed text-[var(--muted)]">
+                Folders are read live from the images/ prefix of your Cloudflare R2 bucket.
+                Select the folders to process, confirm the presentation and processing mode, then
+                start the background batch. Original R2 images are never modified or deleted.
+              </p>
+              <p className="mt-1.5 text-[11px] text-[var(--muted-2)]">
+                {selectedFolders.length} folder{selectedFolders.length === 1 ? "" : "s"} selected ·{" "}
+                {selectedProductCount} identified product{selectedProductCount === 1 ? "" : "s"} ·{" "}
+                {plannedCount} planned
+              </p>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => {
+                setFolderStep("folders");
+                setFolderModalOpen(true);
+                void loadFolders();
+              }}
+              className="gap-1.5"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              Choose R2 folders
+            </Button>
+          </div>
+        </Card>
+      ) : (
       <div className="grid gap-5 xl:grid-cols-[1.05fr_1fr]">
         {/* Products */}
         <Card className="min-w-0 overflow-hidden">
@@ -1549,6 +1594,7 @@ export function BulkCatalog({
           </div>
         </Card>
       </div>
+      )}
 
       {/* Jobs */}
       <section className="mt-8">

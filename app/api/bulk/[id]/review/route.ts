@@ -16,7 +16,7 @@ import {
   rejectItem,
   requestItemRegeneration,
 } from "@/lib/catalog-review";
-import { enqueueRegenerationJob, isQueueConfigured } from "@/lib/queue";
+import { enqueueBulkJob, enqueueRegenerationJob, isQueueConfigured } from "@/lib/queue";
 import { bulkJobReviewSchema } from "@/lib/schemas";
 import { getBulkJob, saveBulkJob } from "@/lib/store";
 import type { BulkItem, BulkJobRecord } from "@/lib/types";
@@ -144,6 +144,106 @@ export async function POST(request: Request, { params }: RouteContext) {
         message: queued
           ? "Regeneration requested. The previous image is kept until the replacement is ready."
           : "Regeneration requested. It will run as soon as the queue worker is reachable; the previous image is kept until then.",
+      });
+    }
+
+    if (body.action === "retry") {
+      if (item.status === "processing") {
+        return errorResponse("This product is currently processing. Wait for it to finish or stop the batch first.", 409, {
+          code: "item_processing",
+          job,
+        });
+      }
+      if (item.status !== "failed" && item.status !== "needs_review" && item.status !== "skipped") {
+        return errorResponse("Only failed, needs-review or skipped products can be retried.", 409, {
+          code: "not_retryable",
+          job,
+        });
+      }
+      if (job.status === "cancelled" || job.status === "cancelling") {
+        return errorResponse("This batch was cancelled. Start a new batch for these barcodes instead.", 409, {
+          code: "job_cancelled",
+          job,
+        });
+      }
+      if (job.status === "processing" || job.status === "resuming" || job.status === "pause_requested") {
+        return errorResponse("The batch is still running. Pause or stop it, then retry this product.", 409, {
+          code: "job_active",
+          job,
+        });
+      }
+
+      // A retry is a fresh attempt: bumping retryCount gives the worker a new
+      // request identity so the failed paid request is never silently reused.
+      const previousItemStatus = item.status;
+      const previousItemError = item.error;
+      const previousRetryCount = item.retryCount ?? 0;
+      item.status = "queued";
+      item.error = undefined;
+      item.stage = undefined;
+      item.reviewRequired = false;
+      item.reviewReason = undefined;
+      item.retryCount = (item.retryCount ?? 0) + 1;
+      item.lastRegenerationError = undefined;
+      item.regenerateRequested = false;
+      item.regenerateReason = undefined;
+      item.regenerateRequestedAt = undefined;
+
+      const previousJob = {
+        status: job.status,
+        control: job.control ? { ...job.control } : undefined,
+        error: job.error,
+        finishedAt: job.finishedAt,
+        lease: job.lease,
+      };
+      if (job.status === "paused") {
+        job.control = {
+          ...(job.control ?? {}),
+          stopRequested: false,
+          stopMode: undefined,
+          resumedAt: now,
+        };
+        job.status = "resuming";
+      } else {
+        job.control = {};
+        job.status = "queued";
+        job.lease = undefined;
+        job.finishedAt = undefined;
+      }
+      job.error = undefined;
+      job.updatedAt = now;
+      await saveBulkJob(job);
+
+      let queued = false;
+      if (isQueueConfigured()) {
+        try {
+          await enqueueBulkJob(job.id, { force: true });
+          queued = true;
+        } catch (error) {
+          logServerError("enqueue retry", error);
+          item.status = previousItemStatus;
+          item.error = previousItemError;
+          item.retryCount = previousRetryCount;
+          job.status = previousJob.status;
+          job.control = previousJob.control;
+          job.error = previousJob.error;
+          job.finishedAt = previousJob.finishedAt;
+          job.lease = previousJob.lease;
+          job.updatedAt = new Date().toISOString();
+          await saveBulkJob(job);
+          return errorResponse(
+            "The Redis queue could not be reached. The product was not retried; try again once the queue is reachable.",
+            503,
+            { code: "queue_unreachable", job },
+          );
+        }
+      }
+      return NextResponse.json({
+        job,
+        queued,
+        message: queued
+          ? "Retry queued. Only this product will be processed again."
+          : "Retry saved. It will run as soon as the queue worker is reachable.",
       });
     }
 
