@@ -197,6 +197,91 @@ function ItemStatus({ item }: { item: BulkItem }) {
   return <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--muted-2)]" aria-label="Queued" />;
 }
 
+function AiProviderPicker({
+  provider,
+  onSelect,
+  onRetry,
+  serverImageModel,
+  serverGeminiModel,
+  connectionState,
+  connectionMessage,
+}: {
+  provider: AiProvider;
+  onSelect: (provider: AiProvider) => void;
+  onRetry: () => void;
+  serverImageModel: string;
+  serverGeminiModel: string;
+  connectionState: ConnectionState;
+  connectionMessage: string;
+}) {
+  return (
+    <div>
+      <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
+        AI Image Provider
+      </p>
+      <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-2)] p-1">
+        {(["openai", "gemini"] as const).map((p) => (
+          <button
+            key={p}
+            type="button"
+            aria-pressed={provider === p}
+            onClick={() => onSelect(p)}
+            className={cn(
+              "rounded-lg px-3 py-2 text-center text-[11px] transition",
+              provider === p
+                ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-sm"
+                : "text-[var(--muted)] hover:text-[var(--ink)]",
+            )}
+          >
+            <span className="block font-medium uppercase tracking-wider">
+              {p === "openai" ? "OpenAI" : "Gemini"}
+            </span>
+            <span className="mt-0.5 block truncate text-[9px] font-normal normal-case tracking-normal text-[var(--muted-2)]">
+              {p === "openai" ? serverImageModel : serverGeminiModel}
+            </span>
+          </button>
+        ))}
+      </div>
+      <div className="mt-2 flex items-start justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
+        <div className="flex min-w-0 items-start gap-2">
+          <span
+            className={cn(
+              "mt-1 h-2 w-2 shrink-0 rounded-full",
+              connectionState === "connected"
+                ? "bg-emerald-500"
+                : connectionState === "error"
+                  ? "bg-[var(--danger)]"
+                  : "animate-pulse bg-amber-500",
+            )}
+          />
+          <div className="min-w-0">
+            <p className="text-[10px] font-medium text-[var(--ink)]">
+              {connectionState === "connected"
+                ? `${provider === "gemini" ? "Gemini" : "OpenAI"} connected`
+                : connectionState === "error"
+                  ? `${provider === "gemini" ? "Gemini" : "OpenAI"} connection issue`
+                  : `Checking ${provider === "gemini" ? "Gemini" : "OpenAI"} connection`}
+            </p>
+            <p className="mt-0.5 text-[9px] leading-relaxed text-[var(--muted-2)]">
+              {connectionMessage}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-label="Check API connection"
+          title="Check API connection"
+          disabled={connectionState === "checking"}
+          onClick={onRetry}
+          className="shrink-0 rounded-md p-1 text-[var(--muted)] hover:bg-[var(--surface-2)] disabled:opacity-50"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function BulkCatalog({
   templates,
   settings,
@@ -288,6 +373,13 @@ export function BulkCatalog({
     "Checking the server API key and image model.",
   );
   const [connectionRefresh, setConnectionRefresh] = useState(0);
+
+  const recheckProvider = useCallback((next?: AiProvider) => {
+    if (next) setProvider(next);
+    setConnectionState("checking");
+    setConnectionMessage("Checking the server API key and image model.");
+    setConnectionRefresh((value) => value + 1);
+  }, []);
 
   const customProfiles = useMemo(() => customModels.map(customToProfile), [customModels]);
   const template = useMemo(
@@ -1385,79 +1477,15 @@ export function BulkCatalog({
               />
             </Field>
 
-            <div>
-              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
-                AI Image Provider
-              </p>
-              <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--surface-2)] p-1">
-                {(["openai", "gemini"] as const).map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    aria-pressed={provider === p}
-                    onClick={() => {
-                      setProvider(p);
-                      setConnectionState("checking");
-                      setConnectionMessage("Checking the server API key and image model.");
-                      setConnectionRefresh((value) => value + 1);
-                    }}
-                    className={cn(
-                      "rounded-lg px-3 py-2 text-center text-[11px] transition",
-                      provider === p
-                        ? "bg-[var(--surface)] font-semibold text-[var(--ink)] shadow-sm"
-                        : "text-[var(--muted)] hover:text-[var(--ink)]",
-                    )}
-                  >
-                    <span className="block font-medium uppercase tracking-wider">
-                      {p === "openai" ? "OpenAI" : "Gemini"}
-                    </span>
-                    <span className="mt-0.5 block truncate text-[9px] font-normal normal-case tracking-normal text-[var(--muted-2)]">
-                      {p === "openai" ? serverImageModel : serverGeminiModel}
-                    </span>
-                  </button>
-                ))}
-              </div>
-              <div className="mt-2 flex items-start justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-                <div className="flex min-w-0 items-start gap-2">
-                  <span
-                    className={cn(
-                      "mt-1 h-2 w-2 shrink-0 rounded-full",
-                      connectionState === "connected"
-                        ? "bg-emerald-500"
-                        : connectionState === "error"
-                          ? "bg-[var(--danger)]"
-                          : "animate-pulse bg-amber-500",
-                    )}
-                  />
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-medium text-[var(--ink)]">
-                      {connectionState === "connected"
-                        ? `${provider === "gemini" ? "Gemini" : "OpenAI"} connected`
-                        : connectionState === "error"
-                          ? `${provider === "gemini" ? "Gemini" : "OpenAI"} connection issue`
-                          : `Checking ${provider === "gemini" ? "Gemini" : "OpenAI"} connection`}
-                    </p>
-                    <p className="mt-0.5 text-[9px] leading-relaxed text-[var(--muted-2)]">
-                      {connectionMessage}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Check API connection"
-                  title="Check API connection"
-                  disabled={connectionState === "checking"}
-                  onClick={() => {
-                    setConnectionState("checking");
-                    setConnectionMessage("Checking the server API key and image model.");
-                    setConnectionRefresh((value) => value + 1);
-                  }}
-                  className="shrink-0 rounded-md p-1 text-[var(--muted)] hover:bg-[var(--surface-2)] disabled:opacity-50"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
+            <AiProviderPicker
+              provider={provider}
+              onSelect={recheckProvider}
+              onRetry={() => recheckProvider()}
+              serverImageModel={serverImageModel}
+              serverGeminiModel={serverGeminiModel}
+              connectionState={connectionState}
+              connectionMessage={connectionMessage}
+            />
 
             <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-2)]/50 p-4">
               <div className="flex items-start justify-between gap-3">
@@ -2024,6 +2052,20 @@ export function BulkCatalog({
               />
             </Field>
 
+            <AiProviderPicker
+              provider={provider}
+              onSelect={recheckProvider}
+              onRetry={() => recheckProvider()}
+              serverImageModel={serverImageModel}
+              serverGeminiModel={serverGeminiModel}
+              connectionState={connectionState}
+              connectionMessage={connectionMessage}
+            />
+            <p className="-mt-1 text-[10px] leading-relaxed text-[var(--muted-2)]">
+              Used for product analysis, fidelity checks and image generation for this batch. The
+              selected provider and model are saved with the job.
+            </p>
+
             <div>
               <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
                 Presentation
@@ -2175,7 +2217,9 @@ export function BulkCatalog({
                   <p>
                     <span className="font-medium text-[var(--ink)]">Estimated cost:</span>{" "}
                     {formatUsd(automationPerImageUsd)} per product × {plannedCount} ={" "}
-                    {formatUsd(automationPerImageUsd * plannedCount)}. Generation stops at the{" "}
+                    {formatUsd(automationPerImageUsd * plannedCount)} with{" "}
+                    {provider === "gemini" ? "Gemini" : "OpenAI"} ({imageModelLabel(activeModel)}).
+                    Generation stops at the{" "}
                     {formatUsd(Number.isFinite(Number(maxBudgetUsd)) ? Number(maxBudgetUsd) : 0)}{" "}
                     budget. Daily and monthly spending limits still apply.
                   </p>
