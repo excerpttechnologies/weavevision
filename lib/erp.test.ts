@@ -193,6 +193,49 @@ async function main(): Promise<void> {
     assert.equal(resolution.snapshot?.status, "IN_STOCK");
   });
 
+  await test("duplicate ERP rows with the same Print Description are not a conflict and pick the richer row", () => {
+    // Mirrors live ERP duplicates: a re-imported row with partial metadata
+    // next to the enriched row carrying the same Print Description.
+    const enriched = mapErpBarcodeDoc({
+      barcodeNo: "8A2451",
+      itemCode: "4-F-VNS",
+      itemName: "VARANASI",
+      printDescription: "silk by viscose kathan checks weave fabric",
+      supplierDescription: "kattau gold tissue fabric",
+      p_m_f: "MIX",
+      designNo: "kattau gold tissue fabric",
+      status: "IN_STOCK",
+      imageUrl: "https://cdn.example.com/8A2451.jpg",
+    });
+    const partial = mapErpBarcodeDoc({
+      barcodeNo: "8A2451",
+      itemCode: "4-F-VNS",
+      itemName: "VARANASI",
+      printDescription: "silk by viscose kathan checks weave fabric",
+      designNo: "silk by viscose kathan checks weave fabric",
+      status: "IN_STOCK",
+    });
+    const resolution = resolveErpBarcode("8A2451", [partial, enriched]);
+    assert.equal(resolution.status, "matched");
+    assert.equal(resolution.matchCode, ERP_MATCH_CODES.matched);
+    assert.equal(resolution.snapshot?.matchedRecords, 2);
+    assert.equal(resolution.snapshot?.printDescription, "silk by viscose kathan checks weave fabric");
+    assert.equal(resolution.snapshot?.supplierDescription, "kattau gold tissue fabric");
+    assert.equal(resolution.snapshot?.fabricType, "MIX");
+  });
+
+  await test("duplicate ERP row without a Print Description does not conflict with the described row", () => {
+    const described = mapErpBarcodeDoc({
+      barcodeNo: "12A1833",
+      printDescription: "BANARASI SILK SAREE",
+      itemCode: "IT-100",
+    });
+    const blank = mapErpBarcodeDoc({ barcodeNo: "12A1833", itemCode: "IT-100" });
+    const resolution = resolveErpBarcode("12A1833", [blank, described]);
+    assert.equal(resolution.status, "matched");
+    assert.equal(resolution.snapshot?.printDescription, "BANARASI SILK SAREE");
+  });
+
   await test("fingerprint is stable and changes when Print Description changes", () => {
     const base = fingerprintErpSnapshot({ ...mapped, fingerprint: undefined });
     const same = fingerprintErpSnapshot({ ...mapped, fingerprint: undefined });

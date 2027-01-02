@@ -52,7 +52,8 @@ function isActive(pathname: string, href: string) {
 function NavLinks({ onNavigate, role }: { onNavigate?: () => void; role: UserRole }) {
   const pathname = usePathname();
   const visible = NAV.filter((item) => {
-    if (item.bulkOnly) return role === "bulk";
+    if (role === "bulk") return item.bulkOnly === true;
+    if (item.bulkOnly) return false;
     if (item.adminOnly) return role === "admin";
     return true;
   });

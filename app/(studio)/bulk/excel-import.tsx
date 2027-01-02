@@ -308,7 +308,7 @@ export function ExcelBarcodeImport({
   // Generation configuration state.
   const [jobName, setJobName] = useState("Excel barcode catalog");
   const [presentation, setPresentation] = useState<CatalogPresentation>("auto");
-  const [customTemplateId, setCustomTemplateId] = useState(templates[0]?.id ?? "");
+  const [promptTemplateId, setPromptTemplateId] = useState("");
   const [subjectId, setSubjectId] = useState("");
   const [backgroundId, setBackgroundId] = useState("");
   const [quality, setQuality] = useState<"low" | "medium" | "high">("medium");
@@ -338,6 +338,14 @@ export function ExcelBarcodeImport({
     () => parsed?.sheets.find((sheet) => sheet.name === sheetName) ?? parsed?.sheets[0],
     [parsed, sheetName],
   );
+
+  const selectedPromptTemplate = useMemo(
+    () => templates.find((item) => item.id === promptTemplateId) ?? null,
+    [templates, promptTemplateId],
+  );
+  const effectivePresentation: CatalogPresentation = selectedPromptTemplate
+    ? "custom-template"
+    : presentation;
 
   const customProfiles = useMemo<ModelProfile[]>(
     () =>
@@ -568,8 +576,8 @@ export function ExcelBarcodeImport({
       setActionError("Select at least one validated barcode that is ready for generation.");
       return;
     }
-    if (presentation === "custom-template" && !customTemplateId) {
-      setActionError("Select a custom template from the template library.");
+    if (promptTemplateId && !selectedPromptTemplate) {
+      setActionError("Select a prompt template from the template library.");
       return;
     }
     const budget = Number(maxBudgetUsd);
@@ -584,7 +592,7 @@ export function ExcelBarcodeImport({
     if (processingMode === "analyze_generate") {
       const estimatedTotal = perImageUsd * selectedRows.length;
       const confirmed = window.confirm(
-        `Start paid catalog generation for ${selectedRows.length} barcode(s)?\n\nImages per barcode: ${imagesPerBarcode}\nEstimated cost: ${formatUsd(estimatedTotal)}\nMaximum generation budget: ${formatUsd(budget)}\n${allowMissingFallback ? "AI-only fallback classification is enabled for barcodes with missing ERP data.\n" : ""}\nOnly the selected barcodes are processed. Original R2 images are never changed or deleted.`,
+        `Start paid catalog generation for ${selectedRows.length} barcode(s)?\n\nImages per barcode: ${imagesPerBarcode}\nPrompt: ${selectedPromptTemplate ? `${selectedPromptTemplate.name} (same template for every barcode)` : "Auto-generated per barcode from its ERP Print Description"}\nEstimated cost: ${formatUsd(estimatedTotal)}\nMaximum generation budget: ${formatUsd(budget)}\n${allowMissingFallback ? "AI-only fallback classification is enabled for barcodes with missing ERP data.\n" : ""}\nOnly the selected barcodes are processed. Original R2 images are never changed or deleted.`,
       );
       if (!confirmed) return;
     }
@@ -606,8 +614,8 @@ export function ExcelBarcodeImport({
             uniqueBarcodes: validation.extraction.uniqueBarcodes,
             duplicateRowCount: validation.extraction.duplicateRowCount,
           },
-          presentation,
-          templateId: presentation === "custom-template" ? customTemplateId : undefined,
+          presentation: effectivePresentation,
+          templateId: promptTemplateId || undefined,
           subjectId: subjectId || undefined,
           backgroundId: backgroundId || undefined,
           quality,
@@ -1392,46 +1400,67 @@ export function ExcelBarcodeImport({
 
               <div>
                 <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
-                  Presentation
+                  Prompt template
                 </p>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {EXCEL_PRESENTATION_OPTIONS.map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={presentation === option.id}
-                      onClick={() => setPresentation(option.id)}
-                      className={cn(
-                        "rounded-xl border px-3 py-2 text-left transition",
-                        presentation === option.id
-                          ? "border-[var(--accent)] bg-[var(--accent-soft)]/40"
-                          : "border-[var(--border)] hover:border-[var(--border-strong)]",
-                      )}
-                    >
-                      <span className="block text-[11px] font-semibold text-[var(--ink)]">
-                        {option.label}
-                      </span>
-                      <span className="mt-0.5 block text-[10px] leading-relaxed text-[var(--muted-2)]">
-                        {option.description}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                {presentation === "custom-template" ? (
-                  <Field label="Custom template">
-                    <Select
-                      value={customTemplateId}
-                      onChange={(event) => setCustomTemplateId(event.target.value)}
-                    >
-                      {templates.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.name}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
+                <Field
+                  label="Prompt"
+                  hint='Leave on "Auto (per barcode)" to build every barcode prompt automatically from its ERP Print Description. Pick a template to use the same prompt template for every barcode in this Excel.'
+                >
+                  <Select
+                    value={promptTemplateId}
+                    onChange={(event) => setPromptTemplateId(event.target.value)}
+                  >
+                    <option value="">Auto (per barcode)</option>
+                    {templates.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                {selectedPromptTemplate ? (
+                  <p className="mt-2 rounded-lg bg-[var(--surface-2)] px-2.5 py-2 text-[10px] leading-relaxed text-[var(--muted)]">
+                    {selectedPromptTemplate.name} will be used for every barcode in this Excel. {selectedPromptTemplate.description}
+                  </p>
                 ) : null}
               </div>
+
+              {selectedPromptTemplate ? null : (
+                <div>
+                  <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
+                    Presentation
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {EXCEL_PRESENTATION_OPTIONS.filter(
+                      (option) => option.id !== "custom-template",
+                    ).map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        aria-pressed={presentation === option.id}
+                        onClick={() => setPresentation(option.id)}
+                        className={cn(
+                          "rounded-xl border px-3 py-2 text-left transition",
+                          presentation === option.id
+                            ? "border-[var(--accent)] bg-[var(--accent-soft)]/40"
+                            : "border-[var(--border)] hover:border-[var(--border-strong)]",
+                        )}
+                      >
+                        <span className="block text-[11px] font-semibold text-[var(--ink)]">
+                          {option.label}
+                        </span>
+                        <span className="mt-0.5 block text-[10px] leading-relaxed text-[var(--muted-2)]">
+                          {option.description}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-1.5 text-[10px] leading-relaxed text-[var(--muted-2)]">
+                    Smart Auto builds each barcode prompt from its own ERP Print Description and product
+                    analysis. Choose a Prompt template above to use one template for the entire Excel.
+                  </p>
+                </div>
+              )}
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field

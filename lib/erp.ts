@@ -357,16 +357,8 @@ export function fingerprintErpSnapshot(snapshot: ErpProductSnapshot): string {
   return crypto.createHash("sha256").update(payload).digest("hex").slice(0, 20);
 }
 
-function identitySignature(snapshot: ErpProductSnapshot): string {
-  return [
-    snapshot.printDescription.toLowerCase(),
-    snapshot.itemCode ?? "",
-    snapshot.productName ?? "",
-    snapshot.fabricType ?? "",
-    snapshot.supplierDescription ?? "",
-    snapshot.referenceCode ?? "",
-    snapshot.productCategory ?? "",
-  ].join("|");
+function normalizedPrintDescription(snapshot: ErpProductSnapshot): string {
+  return cleanString(snapshot.printDescription).toLowerCase();
 }
 
 function preferCandidate(candidates: ErpCandidate[]): ErpCandidate {
@@ -377,7 +369,9 @@ function preferCandidate(candidates: ErpCandidate[]): ErpCandidate {
     if (item.itemCode) value += 5;
     if (item.productName) value += 3;
     if (item.fabricType) value += 3;
+    if (item.supplierDescription) value += 2;
     if (item.imageUrls?.length) value += 2;
+    if (item.colour) value += 1;
     if (item.attributes?.length) value += 1;
     return value;
   };
@@ -392,9 +386,11 @@ export type ErpResolution = {
 };
 
 /**
- * Resolves the ERP rows for one barcode. Multiple rows with identical product
- * identity are normal stock rows; rows with conflicting identity content are
- * flagged for manual review instead of picking one arbitrarily.
+ * Resolves the ERP rows for one barcode. The ERP often holds more than one
+ * row per barcode (for example a re-imported row with only partial metadata
+ * next to the enriched row). Rows only conflict when they carry different
+ * Print Descriptions; rows that agree on the Print Description are treated as
+ * duplicates and the most complete row is chosen.
  */
 export function resolveErpBarcode(
   barcode: string,
@@ -409,8 +405,12 @@ export function resolveErpBarcode(
     };
   }
 
-  const signatures = new Set(candidates.map(identitySignature));
-  if (signatures.size > 1) {
+  const distinctDescriptions = new Set(
+    candidates
+      .map((candidate) => normalizedPrintDescription(candidate))
+      .filter((description) => description.length > 0),
+  );
+  if (distinctDescriptions.size > 1) {
     const conflictSummary = candidates.slice(0, 6).map((candidate) => {
       const parts = [
         candidate.status ? `status ${candidate.status}` : "",
