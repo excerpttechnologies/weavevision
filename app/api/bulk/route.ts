@@ -5,7 +5,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireBulkApiUser
 } from "@/lib/api";
 import {
   ASPECT_OPTIONS,
@@ -44,7 +44,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function GET() {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
   try {
     return NextResponse.json({
@@ -59,7 +59,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
 
   const limit = rateLimit(`bulk-create:${auth.userId}`, 10, 10 * 60_000);

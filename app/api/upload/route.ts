@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { errorResponse, logServerError, requireApiUser } from "@/lib/api";
+import { errorResponse, logServerError, requireStudioApiUser } from "@/lib/api";
 import { ImageValidationError, processImage } from "@/lib/image";
 import { rateLimit } from "@/lib/rate-limit";
 import { saveImage } from "@/lib/storage";
@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
 
   const limit = rateLimit(`upload:${auth.userId}`, 40, 60_000);

@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { errorResponse, logServerError, requireApiUser } from "@/lib/api";
+import { errorResponse, logServerError, requireStudioApiUser } from "@/lib/api";
 import { listTemplates, restoreDefaultTemplates } from "@/lib/store";
 
 export const runtime = "nodejs";
 
 export async function POST() {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
   try {
     await restoreDefaultTemplates();

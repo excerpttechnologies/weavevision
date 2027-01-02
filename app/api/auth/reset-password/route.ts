@@ -45,6 +45,9 @@ export async function POST(request: Request) {
     if (!user || user.status !== "active") {
       return errorResponse("This account is not available.", 403);
     }
+    if (user.role === "bulk") {
+      return errorResponse("This account uses managed credentials and cannot be reset here.", 403);
+    }
 
     await changePassword(user.id, newPassword);
     await markResetTokenUsed(resetRecord.id);

@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { ArrowUpRight, Sparkles } from "lucide-react";
-import { isAuthenticated } from "@/lib/auth";
+import { getAccessIdentity, landingPathForRole } from "@/lib/access";
 import { LoginForm } from "./login-form";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +11,8 @@ function isLegacyMode() {
 }
 
 export default async function LoginPage() {
-  if (await isAuthenticated()) redirect("/generate");
+  const identity = await getAccessIdentity();
+  if (identity) redirect(landingPathForRole(identity.role));
 
   const legacy = isLegacyMode();
 

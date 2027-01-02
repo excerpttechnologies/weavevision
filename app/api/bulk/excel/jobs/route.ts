@@ -4,7 +4,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireBulkApiUser
 } from "@/lib/api";
 import { erpCatalogStatus } from "@/lib/erp";
 import { createExcelBatchJobs, summarizeExcelBatch } from "@/lib/excel-jobs";
@@ -25,7 +25,7 @@ export const maxDuration = 120;
  * Paid generation requires an explicit confirmation flag in the request body.
  */
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
 
   const limit = rateLimit(`bulk-excel:${auth.userId}`, 10, 10 * 60_000);

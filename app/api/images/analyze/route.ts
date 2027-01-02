@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { errorResponse, firstIssue, logServerError, readJson, requireApiUser } from "@/lib/api";
+import { errorResponse, firstIssue, logServerError, readJson, requireStudioApiUser } from "@/lib/api";
 import {
   analyzeProductWithGemini,
   describeGeminiError,
@@ -24,7 +24,7 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
 
   const limit = rateLimit(`analyze:${auth.userId}`, 15, 5 * 60_000);

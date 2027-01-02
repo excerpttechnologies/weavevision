@@ -1,11 +1,11 @@
-import { requireApiUser } from "@/lib/api";
+import { requireBulkApiUser } from "@/lib/api";
 import { buildSampleBarcodeTemplate } from "@/lib/excel-barcode";
 
 export const runtime = "nodejs";
 
 /** Downloadable sample Excel template with the required "Barcode" column. */
 export async function GET() {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
 
   const buffer = buildSampleBarcodeTemplate();

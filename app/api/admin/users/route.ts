@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { errorResponse, logServerError, readJson, requireApiUser } from "@/lib/api";
-import { getSession } from "@/lib/auth";
+import { errorResponse, logServerError, readJson } from "@/lib/api";
+import { getAccessIdentity } from "@/lib/access";
 import {
   createUser,
   getUserByEmail,
@@ -11,13 +11,12 @@ import {
 export const runtime = "nodejs";
 
 async function requireAdmin() {
-  const auth = await requireApiUser();
-  if (auth.response) return { response: auth.response };
-  const session = await getSession();
-  if (session?.role !== "admin") {
+  const identity = await getAccessIdentity();
+  if (!identity) return { response: errorResponse("Sign in to continue.", 401) };
+  if (identity.role !== "admin") {
     return { response: errorResponse("Admin access required.", 403) };
   }
-  return { userId: auth.userId };
+  return { userId: identity.userId };
 }
 
 /** List all users (admin only) */
@@ -50,7 +49,7 @@ export async function POST(request: Request) {
   const email = typeof body?.email === "string" ? body.email.toLowerCase().trim() : "";
   const username = typeof body?.username === "string" ? body.username.toLowerCase().trim() : "";
   const password = typeof body?.password === "string" ? body.password : "";
-  const role = body?.role === "admin" ? "admin" : "user";
+  const role = body?.role === "admin" ? "admin" : body?.role === "bulk" ? "bulk" : "user";
   const status = body?.status === "inactive" ? "inactive" : "active";
   const mustChangePassword = body?.mustChangePassword !== false;
 

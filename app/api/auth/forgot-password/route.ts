@@ -22,7 +22,8 @@ export async function POST(request: Request) {
     // Always return the same response regardless of whether the email exists
     // so we don't leak which addresses are registered.
     const user = await getUserByEmail(email);
-    if (user && user.status === "active") {
+    // The dedicated bulk operator account keeps its fixed configured credentials.
+    if (user && user.status === "active" && user.role !== "bulk") {
       const resetRecord = await createPasswordResetToken(user.id);
       // In a production deployment, send this via email.
       // For now, log it server-side so the admin can relay it.

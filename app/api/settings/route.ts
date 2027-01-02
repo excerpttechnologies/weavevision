@@ -4,7 +4,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireStudioApiUser
 } from "@/lib/api";
 import { settingsSchema } from "@/lib/schemas";
 import { getServerInfo } from "@/lib/server-info";
@@ -17,7 +17,7 @@ function serverInfo() {
 }
 
 export async function GET() {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
   try {
     const [settings, templates] = await Promise.all([
@@ -32,7 +32,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
 
   const parsed = settingsSchema.safeParse(await readJson(request));

@@ -8,6 +8,7 @@ import {
 import { rateLimit } from "@/lib/rate-limit";
 import {
   bootstrapAdminIfNeeded,
+  ensureBulkAccountIfNeeded,
   getUserByIdentifier,
   updateUser,
   verifyPassword,
@@ -51,8 +52,10 @@ export async function POST(request: Request) {
   }
 
   // ── Multi-user mode ───────────────────────────────────────────────────────
-  // Bootstrap the first admin from env vars if the user table is empty.
+  // Bootstrap the first admin from env vars if the user table is empty, and
+  // make sure the dedicated bulk-role account exists.
   await bootstrapAdminIfNeeded();
+  await ensureBulkAccountIfNeeded();
 
   const user = await getUserByIdentifier(identifier);
 

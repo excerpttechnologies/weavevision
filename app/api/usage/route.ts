@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { errorResponse, logServerError, requireApiUser } from "@/lib/api";
+import { errorResponse, logServerError, requireStudioApiUser } from "@/lib/api";
 import { getImageModelPricing, imageModelLabel } from "@/lib/pricing";
 import { imageModel } from "@/lib/openai";
 import { getSettings, listGenerations } from "@/lib/store";
@@ -8,7 +8,7 @@ import { summarizeUsage } from "@/lib/usage";
 export const runtime = "nodejs";
 
 export async function GET() {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
   try {
     const [settings, generations] = await Promise.all([

@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import {
   ArrowUpRight,
   Camera,
@@ -13,7 +12,7 @@ import { ToolIcon } from "@/components/tool-icon";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { getUserId } from "@/lib/auth";
+import { requireStudioPage } from "@/lib/page-access";
 import { DEFAULT_STYLE_REFERENCE_URL, FASHION_TOOLS } from "@/lib/options";
 import { formatUsd } from "@/lib/pricing";
 import { getSettings, listGenerations } from "@/lib/store";
@@ -23,8 +22,7 @@ import { formatDateShort, truncate } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const userId = await getUserId();
-  if (!userId) redirect("/login");
+  const { userId } = await requireStudioPage();
 
   const [settings, generations] = await Promise.all([
     getSettings(userId),
@@ -204,7 +202,7 @@ export default async function DashboardPage() {
           </Link>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {FASHION_TOOLS.map((tool) => (
+          {FASHION_TOOLS.filter((tool) => tool.id !== "bulk-catalog").map((tool) => (
             <Link
               key={tool.id}
               href={

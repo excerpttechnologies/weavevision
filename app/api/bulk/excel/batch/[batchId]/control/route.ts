@@ -4,7 +4,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireBulkApiUser
 } from "@/lib/api";
 import { applyExcelBatchControl } from "@/lib/excel-jobs";
 import { bulkJobControlSchema } from "@/lib/schemas";
@@ -18,7 +18,7 @@ type RouteContext = { params: Promise<{ batchId: string }> };
  * of the Excel batch with the same semantics as the single-job control route.
  */
 export async function POST(request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
   const { batchId } = await params;
 

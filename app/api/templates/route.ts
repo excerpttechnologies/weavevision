@@ -5,7 +5,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireStudioApiUser
 } from "@/lib/api";
 import { rateLimit } from "@/lib/rate-limit";
 import { templateCreateSchema } from "@/lib/schemas";
@@ -15,7 +15,7 @@ import type { TemplateRecord } from "@/lib/types";
 export const runtime = "nodejs";
 
 export async function GET() {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
   try {
     return NextResponse.json({ templates: await listTemplates() });
@@ -26,7 +26,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
 
   const limit = rateLimit(`templates-write:${auth.userId}`, 30, 60_000);

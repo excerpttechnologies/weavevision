@@ -190,3 +190,60 @@ export async function bootstrapAdminIfNeeded(): Promise<void> {
     mustChangePassword: true, // Force password change after first login.
   });
 }
+
+// ── Bulk Catalog operator account ─────────────────────────────────────────────
+
+const DEFAULT_BULK_ACCOUNT_EMAIL = "tejuexcerpt@gmail.com";
+const DEFAULT_BULK_ACCOUNT_PASSWORD = "tejuexcerpt@gmail.com";
+
+/**
+ * Credentials of the dedicated Bulk Catalog role account. They can be changed
+ * later with BULK_ACCOUNT_EMAIL / BULK_ACCOUNT_PASSWORD without a code change.
+ */
+export function bulkAccountCredentials(): {
+  fullName: string;
+  email: string;
+  username: string;
+  password: string;
+} {
+  const email = (process.env.BULK_ACCOUNT_EMAIL?.trim() || DEFAULT_BULK_ACCOUNT_EMAIL).toLowerCase();
+  return {
+    fullName: process.env.BULK_ACCOUNT_NAME?.trim() || "Bulk Catalog",
+    email,
+    username: email,
+    password: process.env.BULK_ACCOUNT_PASSWORD?.trim() || DEFAULT_BULK_ACCOUNT_PASSWORD,
+  };
+}
+
+/**
+ * Creates the bulk-role account on demand if it does not exist yet (and keeps
+ * its role as "bulk"). Called on login so a fresh deploy needs no manual seed.
+ */
+export async function ensureBulkAccountIfNeeded(): Promise<void> {
+  const creds = bulkAccountCredentials();
+  const existing = await getUserByEmail(creds.email);
+  if (existing) {
+    if (existing.role !== "bulk") {
+      // Convert an existing account with this email into the bulk operator,
+      // resetting it to the configured bulk credentials.
+      await updateUser(existing.id, {
+        fullName: creds.fullName,
+        username: creds.username,
+        role: "bulk",
+        status: "active",
+        mustChangePassword: false,
+      });
+      await changePassword(existing.id, creds.password);
+    }
+    return;
+  }
+  await createUser({
+    fullName: creds.fullName,
+    email: creds.email,
+    username: creds.username,
+    password: creds.password,
+    role: "bulk",
+    status: "active",
+    mustChangePassword: false,
+  });
+}

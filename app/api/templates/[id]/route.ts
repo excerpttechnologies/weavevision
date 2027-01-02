@@ -4,7 +4,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireStudioApiUser
 } from "@/lib/api";
 import { templateUpdateSchema } from "@/lib/schemas";
 import { deleteTemplate, getTemplate, saveTemplate } from "@/lib/store";
@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function PATCH(request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
   const { id } = await params;
   const template = await getTemplate(id);
@@ -41,7 +41,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 }
 
 export async function DELETE(_request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
   const { id } = await params;
   const template = await getTemplate(id);

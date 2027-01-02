@@ -1,12 +1,14 @@
 import { redirect } from "next/navigation";
-import { isAdmin, isAuthenticated } from "@/lib/auth";
+import { getAccessIdentity, isBulkRole } from "@/lib/access";
 import { AdminUsersClient } from "./users-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminUsersPage() {
-  if (!(await isAuthenticated())) redirect("/login");
-  if (!(await isAdmin())) redirect("/generate");
+  const identity = await getAccessIdentity();
+  if (!identity) redirect("/login");
+  if (isBulkRole(identity.role)) redirect("/bulk");
+  if (identity.role !== "admin") redirect("/");
 
   return <AdminUsersClient />;
 }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Gauge,
   History,
@@ -19,13 +19,22 @@ import {
   BookOpen,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { UserRole } from "@/lib/types";
 import { ThemeToggle } from "./theme-toggle";
 import { UserMenu } from "./user-menu";
 
-const NAV = [
+type NavItem = {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  adminOnly?: boolean;
+  bulkOnly?: boolean;
+};
+
+const NAV: NavItem[] = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/generate", label: "Generate Images", icon: Sparkles },
-  { href: "/bulk", label: "Bulk Catalog", icon: Layers },
+  { href: "/bulk", label: "Bulk Catalog", icon: Layers, bulkOnly: true },
   { href: "/models", label: "AI Models", icon: Users },
   { href: "/templates", label: "Prompt Templates", icon: BookOpen },
   { href: "/history", label: "Generation History", icon: History },
@@ -40,11 +49,16 @@ function isActive(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-function NavLinks({ onNavigate, isAdmin = false }: { onNavigate?: () => void; isAdmin?: boolean }) {
+function NavLinks({ onNavigate, role }: { onNavigate?: () => void; role: UserRole }) {
   const pathname = usePathname();
+  const visible = NAV.filter((item) => {
+    if (item.bulkOnly) return role === "bulk";
+    if (item.adminOnly) return role === "admin";
+    return true;
+  });
   return (
     <nav className="flex flex-col gap-1">
-      {NAV.filter((item) => !("adminOnly" in item) || (item as { adminOnly?: boolean }).adminOnly !== true || isAdmin).map((item) => {
+      {visible.map((item) => {
         const active = isActive(pathname, item.href);
         return (
           <Link
@@ -73,9 +87,9 @@ function NavLinks({ onNavigate, isAdmin = false }: { onNavigate?: () => void; is
   );
 }
 
-function Brand() {
+function Brand({ homeHref = "/" }: { homeHref?: string }) {
   return (
-    <Link href="/" aria-label="WeaveVision AI STUDIO home" className="flex min-w-0 items-center gap-3 px-1">
+    <Link href={homeHref} aria-label="WeaveVision AI STUDIO home" className="flex min-w-0 items-center gap-3 px-1">
       <span className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-[#42e1cc] via-[#14aaa9] to-[#157c9d] text-white shadow-[0_8px_24px_rgba(20,170,169,0.28)]">
         <span className="absolute inset-0 studio-grid opacity-50" />
         <span className="relative font-display text-xl leading-none">W</span>
@@ -92,38 +106,33 @@ function Brand() {
   );
 }
 
-function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
-  const [isAdminUser, setIsAdminUser] = useState(false);
-  useEffect(() => {
-    void fetch("/api/auth/me")
-      .then((r) => r.ok ? r.json() : null)
-      .then((data: { user?: { role?: string } } | null) => {
-        setIsAdminUser(data?.user?.role === "admin");
-      })
-      .catch(() => undefined);
-  }, []);
+function SidebarBody({ onNavigate, role }: { onNavigate?: () => void; role: UserRole }) {
+  const isBulk = role === "bulk";
+  const homeHref = isBulk ? "/bulk" : "/";
   return (
     <div className="flex h-full flex-col">
       <div className="px-4 pb-6 pt-5">
-        <Brand />
+        <Brand homeHref={homeHref} />
       </div>
 
-      <div className="px-4">
-        <Link
-          href="/generate"
-          onClick={onNavigate}
-          className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#18aaa4] to-[#1684a0] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_24px_rgba(20,170,169,0.2)] transition hover:-translate-y-0.5 hover:brightness-110"
-        >
-          <Wand2 className="h-4 w-4" />
-          New generation
-        </Link>
-      </div>
+      {!isBulk && (
+        <div className="px-4">
+          <Link
+            href="/generate"
+            onClick={onNavigate}
+            className="flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#18aaa4] to-[#1684a0] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_24px_rgba(20,170,169,0.2)] transition hover:-translate-y-0.5 hover:brightness-110"
+          >
+            <Wand2 className="h-4 w-4" />
+            New generation
+          </Link>
+        </div>
+      )}
 
       <div className="mt-6 flex-1 overflow-y-auto px-3">
         <p className="px-3 pb-2 text-[9px] font-semibold uppercase tracking-[0.22em] text-slate-400/70">
-          Studio
+          {isBulk ? "Bulk Operations" : "Studio"}
         </p>
-        <NavLinks onNavigate={onNavigate} isAdmin={isAdminUser} />
+        <NavLinks onNavigate={onNavigate} role={role} />
       </div>
 
       <div className="border-t border-white/10 p-3">
@@ -136,17 +145,18 @@ function SidebarBody({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-export function Sidebar() {
+export function Sidebar({ role }: { role: UserRole }) {
   const [open, setOpen] = useState(false);
+  const homeHref = role === "bulk" ? "/bulk" : "/";
 
   return (
     <>
       <aside className="sticky top-0 hidden h-screen w-[258px] shrink-0 border-r border-white/[0.08] bg-[var(--sidebar)] shadow-[12px_0_44px_rgba(3,14,24,0.08)] lg:block">
-        <SidebarBody />
+        <SidebarBody role={role} />
       </aside>
 
       <div className="sticky top-0 z-30 flex items-center justify-between border-b border-[var(--border)] bg-[var(--canvas)]/90 px-4 py-3 backdrop-blur-xl lg:hidden">
-        <Brand />
+        <Brand homeHref={homeHref} />
         <div className="flex items-center gap-1">
           <ThemeToggle />
           <button
@@ -177,7 +187,7 @@ export function Sidebar() {
             >
               <X className="h-4 w-4" />
             </button>
-            <SidebarBody onNavigate={() => setOpen(false)} />
+            <SidebarBody role={role} onNavigate={() => setOpen(false)} />
           </div>
         </div>
       ) : null}

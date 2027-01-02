@@ -3,7 +3,7 @@ import {
   errorResponse,
   firstIssue,
   readJson,
-  requireApiUser,
+  requireStudioApiUser
 } from "@/lib/api";
 import { executeGeneration } from "@/lib/generation-core";
 import { geminiImageModel, hasGeminiKey } from "@/lib/gemini";
@@ -22,7 +22,7 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
 
   const limit = rateLimit(`generate:${auth.userId}`, 12, 10 * 60_000);

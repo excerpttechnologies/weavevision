@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { errorResponse, firstIssue, logServerError, readJson, requireApiUser } from "@/lib/api";
+import { errorResponse, firstIssue, logServerError, readJson, requireStudioApiUser } from "@/lib/api";
 import { fetchRemoteImage, ImageValidationError, processImage } from "@/lib/image";
 import { rateLimit } from "@/lib/rate-limit";
 import { importSchema } from "@/lib/schemas";
@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
 
   const limit = rateLimit(`import:${auth.userId}`, 20, 60_000);

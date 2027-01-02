@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { requireApiUser } from "@/lib/api";
+import { requireStudioApiUser } from "@/lib/api";
 import { listGenerations } from "@/lib/store";
 
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
 
   const url = new URL(request.url);

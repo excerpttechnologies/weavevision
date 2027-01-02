@@ -1,12 +1,11 @@
 /* eslint-disable @next/next/no-img-element */
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { ArrowUpRight, Gauge, IndianRupee, Info, Wallet } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { getUserId } from "@/lib/auth";
+import { requireStudioPage } from "@/lib/page-access";
 import { imageModel } from "@/lib/openai";
 import {
   formatInr,
@@ -21,8 +20,7 @@ import { cn, formatDateShort, formatDateTime } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
 export default async function UsagePage() {
-  const userId = await getUserId();
-  if (!userId) redirect("/login");
+  const { userId } = await requireStudioPage();
 
   const [settings, generations] = await Promise.all([
     getSettings(userId),

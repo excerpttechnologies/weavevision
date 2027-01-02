@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "user";
+export type UserRole = "admin" | "user" | "bulk";
 export type UserStatus = "active" | "inactive";
 
 export type UserRecord = {

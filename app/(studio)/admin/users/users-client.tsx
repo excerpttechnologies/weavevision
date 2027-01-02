@@ -27,7 +27,7 @@ type SafeUser = {
   fullName: string;
   email: string;
   username: string;
-  role: "admin" | "user";
+  role: "admin" | "user" | "bulk";
   status: "active" | "inactive";
   mustChangePassword: boolean;
   createdAt: string;
@@ -40,7 +40,7 @@ type UserFormData = {
   email: string;
   username: string;
   password: string;
-  role: "admin" | "user";
+  role: "admin" | "user" | "bulk";
   status: "active" | "inactive";
   mustChangePassword: boolean;
 };
@@ -237,6 +237,7 @@ export function AdminUsersClient() {
           <option value="">All roles</option>
           <option value="admin">Admin</option>
           <option value="user">User</option>
+          <option value="bulk">Bulk Catalog</option>
         </Select>
         <Select
           value={statusFilter}
@@ -374,9 +375,10 @@ export function AdminUsersClient() {
             />
           </Field>
           <Field label="Role">
-            <Select value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value as "admin" | "user" }))}>
+            <Select value={form.role} onChange={(e) => setForm((f) => ({ ...f, role: e.target.value as "admin" | "user" | "bulk" }))}>
               <option value="user">User</option>
               <option value="admin">Admin</option>
+              <option value="bulk">Bulk Catalog</option>
             </Select>
           </Field>
           <Field label="Status">

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { getAccessIdentity } from "./access";
 import { getUserId } from "./auth";
+import type { UserRole } from "./types";
 
 export function errorResponse(message: string, status = 400, extra?: Record<string, unknown>) {
   return NextResponse.json({ error: message, ...extra }, { status });
@@ -13,6 +15,34 @@ export async function requireApiUser(): Promise<
     return { response: errorResponse("Sign in to continue.", 401) };
   }
   return { userId };
+}
+
+async function requireApiRoles(
+  allowed: UserRole[],
+): Promise<
+  | { userId: string; role: UserRole; response?: never }
+  | { userId?: never; role?: never; response: NextResponse }
+> {
+  const identity = await getAccessIdentity();
+  if (!identity) return { response: errorResponse("Sign in to continue.", 401) };
+  if (!allowed.includes(identity.role)) {
+    return {
+      response: errorResponse("Your account does not have access to this area.", 403, {
+        code: "forbidden",
+      }),
+    };
+  }
+  return identity;
+}
+
+/** Bulk Catalog APIs (R2 folder bulk + Excel barcode bulk) are exclusive to the bulk role. */
+export async function requireBulkApiUser() {
+  return requireApiRoles(["bulk"]);
+}
+
+/** Studio APIs are for admin/user accounts; the bulk role is limited to Bulk Catalog. */
+export async function requireStudioApiUser() {
+  return requireApiRoles(["admin", "user"]);
 }
 
 export async function readJson(request: Request): Promise<unknown> {

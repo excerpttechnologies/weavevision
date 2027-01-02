@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { errorResponse, logServerError, requireApiUser } from "@/lib/api";
+import { errorResponse, logServerError, requireBulkApiUser } from "@/lib/api";
 import {
   batchItemEntries,
   listExcelBatchJobs,
@@ -12,7 +12,7 @@ type RouteContext = { params: Promise<{ batchId: string }> };
 
 /** Live batch state: summary, child jobs and flattened product items. */
 export async function GET(_request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
   const { batchId } = await params;
 

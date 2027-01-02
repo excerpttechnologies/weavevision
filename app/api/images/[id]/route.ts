@@ -4,7 +4,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireStudioApiUser
 } from "@/lib/api";
 import { patchGenerationSchema } from "@/lib/schemas";
 import { getGeneration, removeGeneration, saveGeneration } from "@/lib/store";
@@ -15,7 +15,7 @@ export const runtime = "nodejs";
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
   const { id } = await params;
   const generation = await getGeneration(id, auth.userId);
@@ -24,7 +24,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
 }
 
 export async function PATCH(request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
   const { id } = await params;
   const generation = await getGeneration(id, auth.userId);
@@ -43,7 +43,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 }
 
 export async function DELETE(_request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
   const { id } = await params;
   const generation = await getGeneration(id, auth.userId);

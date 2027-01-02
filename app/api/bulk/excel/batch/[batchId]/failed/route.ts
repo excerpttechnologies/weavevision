@@ -1,4 +1,4 @@
-import { errorResponse, logServerError, requireApiUser } from "@/lib/api";
+import { errorResponse, logServerError, requireBulkApiUser } from "@/lib/api";
 import { slugifyFileName } from "@/lib/bulk";
 import { buildFailedBarcodeWorkbook } from "@/lib/excel-barcode";
 import {
@@ -14,7 +14,7 @@ type RouteContext = { params: Promise<{ batchId: string }> };
 
 /** Workbook listing failed / blocked barcodes with reasons for follow-up. */
 export async function GET(_request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
   const { batchId } = await params;
 

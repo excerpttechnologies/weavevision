@@ -37,12 +37,16 @@ export function LoginForm({ isLegacyMode }: { isLegacyMode?: boolean }) {
         ok?: boolean;
         error?: string;
         mustChangePassword?: boolean;
+        user?: { role?: "admin" | "user" | "bulk" };
       };
       if (!response.ok) {
         setError(data.error ?? "Sign in failed. Please check your credentials.");
         return;
       }
-      if (data.mustChangePassword) {
+      const role = data.user?.role;
+      if (role === "bulk") {
+        router.push("/bulk");
+      } else if (data.mustChangePassword) {
         router.push("/settings?tab=password&notice=change");
       } else {
         router.push("/generate");

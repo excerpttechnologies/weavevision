@@ -1,4 +1,4 @@
-import { errorResponse, logServerError, requireApiUser } from "@/lib/api";
+import { errorResponse, logServerError, requireBulkApiUser } from "@/lib/api";
 import { slugifyFileName } from "@/lib/bulk";
 import {
   collectBatchZipFiles,
@@ -24,7 +24,7 @@ function parseScope(value: string | null): BatchZipScope {
  * approved images only. Files keep barcode-based paths (<folder>/<barcode>_<n>).
  */
 export async function GET(request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
   const { batchId } = await params;
 

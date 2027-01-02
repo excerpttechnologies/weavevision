@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   KeyRound,
+  Layers,
   LogOut,
   Settings,
   ShieldCheck,
@@ -18,7 +19,7 @@ type UserInfo = {
   fullName: string;
   email: string;
   username: string;
-  role: "admin" | "user";
+  role: "admin" | "user" | "bulk";
 };
 
 export function UserMenu() {
@@ -83,7 +84,13 @@ export function UserMenu() {
             {user?.fullName ?? "Creative studio"}
           </p>
           <p className="truncate text-[10px] text-slate-400">
-            {user?.email ? user.email : user?.role === "admin" ? "Administrator" : "AI workspace"}
+            {user?.email
+              ? user.email
+              : user?.role === "admin"
+                ? "Administrator"
+                : user?.role === "bulk"
+                  ? "Bulk Catalog"
+                  : "AI workspace"}
           </p>
         </div>
         <ChevronDown
@@ -113,17 +120,24 @@ export function UserMenu() {
                 <ShieldCheck className="h-3 w-3" /> Admin
               </span>
             )}
+            {user?.role === "bulk" && (
+              <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-[#2ac9b8]/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#5be0d2]">
+                <Layers className="h-3 w-3" /> Bulk Catalog
+              </span>
+            )}
           </div>
 
           {/* Menu items */}
-          <div className="py-1">
-            <MenuItem icon={User} label="My Profile" href="/settings?tab=profile" onClick={() => setOpen(false)} />
-            <MenuItem icon={KeyRound} label="Change Password" href="/settings?tab=password" onClick={() => setOpen(false)} />
-            {user?.role === "admin" && (
-              <MenuItem icon={ShieldCheck} label="User Management" href="/admin/users" onClick={() => setOpen(false)} />
-            )}
-            <MenuItem icon={Settings} label="Settings" href="/settings" onClick={() => setOpen(false)} />
-          </div>
+          {user?.role !== "bulk" && (
+            <div className="py-1">
+              <MenuItem icon={User} label="My Profile" href="/settings?tab=profile" onClick={() => setOpen(false)} />
+              <MenuItem icon={KeyRound} label="Change Password" href="/settings?tab=password" onClick={() => setOpen(false)} />
+              {user?.role === "admin" && (
+                <MenuItem icon={ShieldCheck} label="User Management" href="/admin/users" onClick={() => setOpen(false)} />
+              )}
+              <MenuItem icon={Settings} label="Settings" href="/settings" onClick={() => setOpen(false)} />
+            </div>
+          )}
 
           <div className="border-t border-white/10 p-1">
             <button

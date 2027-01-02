@@ -1,6 +1,5 @@
-import { redirect } from "next/navigation";
 import { GenerationLibrary } from "@/components/generation-library";
-import { getUserId } from "@/lib/auth";
+import { requireStudioPage } from "@/lib/page-access";
 import { listGenerations, listTemplates } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -10,8 +9,7 @@ export default async function HistoryPage({
 }: {
   searchParams: Promise<{ open?: string }>;
 }) {
-  const userId = await getUserId();
-  if (!userId) redirect("/login");
+  const { userId } = await requireStudioPage();
   const [generations, templates, params] = await Promise.all([
     listGenerations(userId),
     listTemplates(),

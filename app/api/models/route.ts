@@ -4,7 +4,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireStudioApiUser
 } from "@/lib/api";
 import { MODEL_LIBRARY } from "@/lib/models";
 import { rateLimit } from "@/lib/rate-limit";
@@ -14,7 +14,7 @@ import { createCustomModel, listCustomModels } from "@/lib/store";
 export const runtime = "nodejs";
 
 export async function GET() {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
   try {
     return NextResponse.json({
@@ -28,7 +28,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireStudioApiUser();
   if (auth.response) return auth.response;
 
   const limit = rateLimit(`models-write:${auth.userId}`, 20, 60_000);

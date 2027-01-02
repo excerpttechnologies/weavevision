@@ -4,7 +4,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireBulkApiUser
 } from "@/lib/api";
 import { finalizeCancelledJob, uploadApprovedItems } from "@/lib/bulk-control";
 import { STOPPED_CONFIRMATION_MESSAGE } from "@/lib/catalog-review";
@@ -32,7 +32,7 @@ function leaseActive(job: BulkJobRecord): boolean {
  *  - upload_mode : automatic or manual Cloudflare upload of approved images
  */
 export async function POST(request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
   const { id } = await params;
 

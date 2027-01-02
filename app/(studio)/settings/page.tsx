@@ -1,6 +1,5 @@
-import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/page-header";
-import { getUserId } from "@/lib/auth";
+import { requireStudioPage } from "@/lib/page-access";
 import { getServerInfo } from "@/lib/server-info";
 import { getSettings, listTemplates } from "@/lib/store";
 import { SettingsForm } from "./settings-form";
@@ -8,8 +7,7 @@ import { SettingsForm } from "./settings-form";
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
-  const userId = await getUserId();
-  if (!userId) redirect("/login");
+  const { userId } = await requireStudioPage();
 
   const [settings, templates] = await Promise.all([getSettings(userId), listTemplates(false)]);
   const server = getServerInfo();

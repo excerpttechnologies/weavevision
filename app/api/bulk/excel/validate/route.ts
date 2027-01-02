@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { errorResponse, logServerError, requireApiUser } from "@/lib/api";
+import { errorResponse, logServerError, requireBulkApiUser } from "@/lib/api";
 import { validateBarcodes } from "@/lib/barcode-catalog";
 import {
   extractBarcodesFromWorkbook,
@@ -23,7 +23,7 @@ function parseColumnIndex(raw: FormDataEntryValue | null): number | undefined {
  * against Cloudflare R2 and the read-only ERP before any paid work starts.
  */
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
 
   let form: FormData | null = null;

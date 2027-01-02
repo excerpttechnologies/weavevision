@@ -5,7 +5,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireBulkApiUser
 } from "@/lib/api";
 import {
   CATALOG_R2_PREFIX,
@@ -57,7 +57,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
 
   const limit = rateLimit(`bulk-automation:${auth.userId}`, 10, 10 * 60_000);

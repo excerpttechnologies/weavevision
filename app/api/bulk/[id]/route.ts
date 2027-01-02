@@ -4,7 +4,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireBulkApiUser
 } from "@/lib/api";
 import { ERP_MATCH_CODES } from "@/lib/catalog-automation";
 import { bulkManualDescriptionSchema } from "@/lib/schemas";
@@ -22,7 +22,7 @@ export const runtime = "nodejs";
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
   const { id } = await params;
   try {
@@ -41,7 +41,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
  * A typed description becomes the approved identity for future generation.
  */
 export async function PATCH(request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
   const { id } = await params;
 

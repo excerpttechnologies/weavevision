@@ -1,5 +1,4 @@
-import { redirect } from "next/navigation";
-import { getUserId } from "@/lib/auth";
+import { requireBulkPage } from "@/lib/page-access";
 import { geminiImageModel } from "@/lib/gemini";
 import { imageModel } from "@/lib/openai";
 import { isQueueConfigured } from "@/lib/queue";
@@ -11,8 +10,7 @@ import { BulkCatalog } from "./bulk-catalog";
 export const dynamic = "force-dynamic";
 
 export default async function BulkPage() {
-  const userId = await getUserId();
-  if (!userId) redirect("/login");
+  const { userId } = await requireBulkPage();
 
   const [templates, settings, customModels, jobs] = await Promise.all([
     listTemplates(false),
@@ -20,7 +18,6 @@ export default async function BulkPage() {
     listCustomModels(),
     listBulkJobs(userId),
   ]);
-  if (templates.length === 0) redirect("/templates");
 
   const defaultProvider: AiProvider =
     (process.env.DEFAULT_AI_PROVIDER?.trim().toLowerCase() as AiProvider | undefined) ?? "openai";

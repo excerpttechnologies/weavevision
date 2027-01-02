@@ -83,12 +83,6 @@ type QueuedProduct = { key: string; label: string; url: string };
 type SourceMode = "manual" | "r2" | "excel";
 const SOURCE_OPTIONS: { id: SourceMode; label: string; description: string }[] = [
   {
-    id: "manual",
-    label: "Manual Image Upload",
-    description:
-      "Upload product photos from your computer. One photo per product, one look for all of them.",
-  },
-  {
     id: "r2",
     label: "Cloudflare R2 Folder",
     description:
@@ -243,7 +237,7 @@ export function BulkCatalog({
 }) {
   const enabledTemplates = templates.filter((template) => template.enabled);
 
-  const [sourceMode, setSourceMode] = useState<SourceMode>("manual");
+  const [sourceMode, setSourceMode] = useState<SourceMode>("r2");
   const [products, setProducts] = useState<QueuedProduct[]>([]);
   const [uploading, setUploading] = useState(0);
   const [uploadError, setUploadError] = useState("");
@@ -1136,7 +1130,7 @@ export function BulkCatalog({
         <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--muted)]">
           Bulk catalog source
         </p>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           {SOURCE_OPTIONS.map((option) => {
             const active = sourceMode === option.id;
             const Icon =

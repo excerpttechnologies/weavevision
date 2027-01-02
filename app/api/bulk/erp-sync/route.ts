@@ -3,7 +3,7 @@ import {
   errorResponse,
   logServerError,
   readJson,
-  requireApiUser,
+  requireBulkApiUser
 } from "@/lib/api";
 import {
   ERP_MATCH_CODES,
@@ -35,7 +35,7 @@ export const maxDuration = 60;
  * ERP Print Description is flagged with erpChanged for human review only.
  */
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
 
   const limit = rateLimit(`erp-sync:${auth.userId}`, 20, 60_000);

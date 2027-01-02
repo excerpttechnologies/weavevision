@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { errorResponse, logServerError, requireApiUser } from "@/lib/api";
+import { errorResponse, logServerError, requireBulkApiUser } from "@/lib/api";
 import { CATALOG_R2_PREFIX } from "@/lib/catalog-automation";
 import { erpCatalogStatus } from "@/lib/erp";
 import { CatalogR2Error, listCatalogFolders } from "@/lib/r2-catalog";
@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function GET() {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
 
   const erp = await erpCatalogStatus();

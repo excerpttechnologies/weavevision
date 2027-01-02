@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { errorResponse, logServerError, requireApiUser } from "@/lib/api";
+import { errorResponse, logServerError, requireBulkApiUser } from "@/lib/api";
 import {
   isSupportedExcelFile,
   parseBarcodeWorkbook,
@@ -16,7 +16,7 @@ const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
  * more than one column.
  */
 export async function POST(request: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
 
   let form: FormData | null = null;

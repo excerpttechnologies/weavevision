@@ -4,7 +4,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireBulkApiUser
 } from "@/lib/api";
 import { uploadApprovedItems } from "@/lib/bulk-control";
 import { bulkJobUploadSchema } from "@/lib/schemas";
@@ -20,7 +20,7 @@ type RouteContext = { params: Promise<{ id: string }> };
  * images are never uploaded, regardless of the selected upload mode.
  */
 export async function POST(request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
   const { id } = await params;
 

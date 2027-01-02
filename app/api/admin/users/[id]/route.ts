@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { errorResponse, logServerError, readJson, requireApiUser } from "@/lib/api";
-import { getSession } from "@/lib/auth";
+import { errorResponse, logServerError, readJson } from "@/lib/api";
+import { getAccessIdentity } from "@/lib/access";
 import {
   changePassword,
   countAdmins,
@@ -14,13 +14,12 @@ import {
 export const runtime = "nodejs";
 
 async function requireAdmin() {
-  const auth = await requireApiUser();
-  if (auth.response) return { response: auth.response };
-  const session = await getSession();
-  if (session?.role !== "admin") {
+  const identity = await getAccessIdentity();
+  if (!identity) return { response: errorResponse("Sign in to continue.", 401) };
+  if (identity.role !== "admin") {
     return { response: errorResponse("Admin access required.", 403) };
   }
-  return { userId: auth.userId };
+  return { userId: identity.userId };
 }
 
 /** Get one user */
@@ -54,7 +53,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   } | null;
 
   // Guard: prevent removing the last active admin.
-  if (body?.role === "user" && user.role === "admin") {
+  if ((body?.role === "user" || body?.role === "bulk") && user.role === "admin") {
     if ((await countAdmins()) <= 1) {
       return errorResponse("Cannot demote the last active administrator.", 400);
     }
@@ -80,7 +79,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     if (typeof body?.fullName === "string") patch.fullName = body.fullName.trim();
     if (typeof body?.email === "string") patch.email = body.email.toLowerCase().trim();
     if (typeof body?.username === "string") patch.username = body.username.toLowerCase().trim();
-    if (body?.role === "admin" || body?.role === "user") patch.role = body.role;
+    if (body?.role === "admin" || body?.role === "user" || body?.role === "bulk") patch.role = body.role;
     if (body?.status === "active" || body?.status === "inactive") patch.status = body.status;
     if (typeof body?.mustChangePassword === "boolean") patch.mustChangePassword = body.mustChangePassword;
 

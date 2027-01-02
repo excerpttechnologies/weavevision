@@ -1,10 +1,11 @@
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
-import { isAuthenticated } from "@/lib/auth";
+import { getAccessIdentity } from "@/lib/access";
 
 export default async function StudioLayout({ children }: { children: React.ReactNode }) {
-  if (!(await isAuthenticated())) {
+  const identity = await getAccessIdentity();
+  if (!identity) {
     redirect("/login");
   }
-  return <AppShell>{children}</AppShell>;
+  return <AppShell role={identity.role}>{children}</AppShell>;
 }

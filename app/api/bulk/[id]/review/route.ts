@@ -4,7 +4,7 @@ import {
   firstIssue,
   logServerError,
   readJson,
-  requireApiUser,
+  requireBulkApiUser
 } from "@/lib/api";
 import { removeUploadedItem, uploadApprovedItems } from "@/lib/bulk-control";
 import {
@@ -147,7 +147,7 @@ async function queueItemRetry(
  *  - remove_upload : explicit removal of a previously uploaded Cloudflare R2 object
  */
 export async function POST(request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
   const { id } = await params;
 

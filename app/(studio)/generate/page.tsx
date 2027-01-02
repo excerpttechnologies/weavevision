@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { getUserId } from "@/lib/auth";
+import { requireStudioPage } from "@/lib/page-access";
 import { geminiImageModel } from "@/lib/gemini";
 import { imageModel } from "@/lib/openai";
 import { getSettings, listCustomModels, listTemplates } from "@/lib/store";
@@ -11,8 +11,7 @@ export const dynamic = "force-dynamic";
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function GeneratePage({ searchParams }: { searchParams: SearchParams }) {
-  const userId = await getUserId();
-  if (!userId) redirect("/login");
+  const { userId } = await requireStudioPage();
 
   const params = await searchParams;
   const read = (key: string) => {

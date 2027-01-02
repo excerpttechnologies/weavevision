@@ -1,4 +1,4 @@
-import { errorResponse, logServerError, requireApiUser } from "@/lib/api";
+import { errorResponse, logServerError, requireBulkApiUser } from "@/lib/api";
 import { slugifyFileName } from "@/lib/bulk";
 import {
   approvedFolderSegment,
@@ -22,7 +22,7 @@ type RouteContext = { params: Promise<{ id: string }> };
  * FABRICS 4A1765_1.JPG · SAREES 5A2081_1.JPG, 5A2081_2.JPG, ...
  */
 export async function GET(_request: Request, { params }: RouteContext) {
-  const auth = await requireApiUser();
+  const auth = await requireBulkApiUser();
   if (auth.response) return auth.response;
   const { id } = await params;
 
